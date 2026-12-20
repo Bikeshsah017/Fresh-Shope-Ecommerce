@@ -1,0 +1,1 @@
+{"installCommand":"npm ci","buildCommand":"npm run build -w frontend","outputDirectory":"frontend/dist","rewrites":[{"source":"/((?!assets/|images/|brand.svg|sw.js|offline.html|manifest.webmanifest).*)","destination":"/index.html"}]}

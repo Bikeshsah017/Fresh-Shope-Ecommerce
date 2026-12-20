@@ -1,0 +1,18 @@
+name: Fresh Shope checks
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24, cache: npm}
+      - run: npm ci
+      - run: node scripts/setup.mjs
+      - run: docker compose up -d --wait mongo redis
+      - run: npm run lint && npm run typecheck && npm run build
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - if: always()
+        run: docker compose down
