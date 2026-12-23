@@ -1,3 +1,4 @@
+import type mongoose from "mongoose";
 import {
   Order,
   Refund,
@@ -86,7 +87,7 @@ export function adminEvents() {
           ],
         })
           .select("slotEnd lastLocationUpdate")
-          .lean(),
+          .lean<{ _id: mongoose.Types.ObjectId; slotEnd?: Date }[]>(),
         Batch.countDocuments({
           qty: { $gt: 0 },
           expires: { $gt: now, $lte: new Date(+now + 3 * 86400000) },

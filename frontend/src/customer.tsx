@@ -1,10 +1,8 @@
-import { AdminOrderOperations } from "./AdminOrderOperations";
-import { Replacements } from "./Fulfillment";
-import { Push } from "./Push";
 import { GoogleLogin } from "./GoogleLogin";
 import { loginDestination } from "./loginDestination";
-import { Button } from "./components/ui/button";
-import { useEffect, useState, type FormEvent } from "react";
+import { Form, Field } from "./forms";
+export { Form, Field } from "./forms";
+import { lazy, useEffect, useState } from "react";
 import {
   Link,
   Navigate,
@@ -17,81 +15,11 @@ import { Plus, Minus, ArrowRight, Trash2, Eye, EyeOff } from "lucide-react";
 import { api, get, err, rs, useShop, refresh } from "./state";
 import { useProducts } from "./Market";
 import { Empty, Photo } from "./ui";
-import { Room } from "./room";
-import { Tracking } from "./tracking";
-export function Form({
-  children,
-  submit,
-  label,
-  disabled = false,
-}: {
-  children?: React.ReactNode;
-  submit: (v: Record<string, string>) => Promise<void>;
-  label: string;
-  disabled?: boolean;
-}) {
-  const [busy, B] = useState(false),
-    [error, E] = useState("");
-  async function send(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy || disabled) return;
-    B(true);
-    E("");
-    try {
-      await submit(
-        Object.fromEntries(new FormData(e.currentTarget)) as Record<
-          string,
-          string
-        >,
-      );
-    } catch (x) {
-      E(err(x));
-    } finally {
-      B(false);
-    }
-  }
-  return (
-    <form className="form" onSubmit={send}>
-      {children}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <Button disabled={busy || disabled}>
-        {busy ? "Please wait…" : label}
-      </Button>
-    </form>
-  );
-}
-export function Field({
-  name,
-  label,
-  type = "text",
-  required = true,
-  defaultValue,
-  minLength,
-}: {
-  name: string;
-  label: string;
-  type?: string;
-  required?: boolean;
-  defaultValue?: string;
-  minLength?: number;
-}) {
-  return (
-    <label>
-      {label}
-      <input
-        name={name}
-        type={type}
-        required={required}
-        defaultValue={defaultValue}
-        minLength={minLength}
-      />
-    </label>
-  );
-}
+const AdminOrderOperations = lazy(() => import("./AdminOrderOperations").then(m => ({default: m.AdminOrderOperations})));
+const Replacements = lazy(() => import("./Fulfillment").then(m => ({default: m.Replacements})));
+const Push = lazy(() => import("./Push").then(m => ({default: m.Push})));
+const Room = lazy(() => import("./room").then(m => ({default: m.Room})));
+const Tracking = lazy(() => import("./tracking").then(m => ({default: m.Tracking})));
 export function AuthPage() {
   const loc = useLocation();
   const mode = loc.pathname.replace(/^\/|\/$/g, "").toLowerCase(),
@@ -619,7 +547,7 @@ export function Checkout() {
                   </option>
                 )}
                 {status.data?.payments?.includes("Razorpay") && (
-                  <option value="RAZORPAY">Razorpay test checkout</option>
+                  <option value="RAZORPAY">{status.data?.payments === "Razorpay live" ? "Razorpay — online payment" : "Razorpay — test checkout"}</option>
                 )}
               </select>
             </label>
@@ -729,9 +657,10 @@ export function OrderPage() {
           document.head.appendChild(el);
         });
       const options = (await api.post("/orders/" + id + "/payment")).data.data;
+      const { mode, ...checkoutOptions } = options;
       new (window as any).Razorpay({
-        ...options,
-        name: "Fresh Shope · Test payment",
+        ...checkoutOptions,
+        name: mode === "live" ? "Fresh Shope" : "Fresh Shope · Test payment",
         handler: async (v: any) => {
           try {
             await api.post("/orders/" + id + "/verify-payment", v);
@@ -797,7 +726,7 @@ export function OrderPage() {
           </p>
           {user?.role === "customer" && o.status === "PENDING_PAYMENT" && (
             <button className="primary" onClick={() => void pay()}>
-              Open test payment
+              {o.paymentMode === "live" ? "Pay securely" : "Open test payment"}
             </button>
           )}
           {(user?.role === "customer" || user?.role === "admin") && (

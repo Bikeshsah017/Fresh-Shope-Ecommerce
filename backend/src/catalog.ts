@@ -60,7 +60,7 @@ export const productSchema = z.object({
   origin: z.string().max(150).optional(),
   ingredients: z.array(z.string().max(100)).max(100).optional(),
   allergens: z.array(z.string().max(100)).max(100).optional(),
-  nutrition: z.record(z.string().max(50)).optional(),
+  nutrition: z.record(z.string(), z.string().max(50)).optional(),
   images: z
     .array(z.string().regex(/^[/]images[/][a-z-]+[.]webp$/))
     .max(8)

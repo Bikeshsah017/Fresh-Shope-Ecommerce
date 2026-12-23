@@ -75,7 +75,7 @@ A sample checkout can use postcode **3060801** (Kathmandu ward 1) and coupon **F
 | Delivery | Set availability, accept or reject assignments, collect orders, share foreground GPS, contact the customer and confirm delivery using a time-limited code |
 | Support | Claim tickets, set priority through the API, add internal notes, chat, call and resolve cases |
 
-Product and stock changes reach the API before persistence. Ordering reserves eligible batches and slot capacity in a single transaction. Customer and operational dashboards read the same order records. Payment options include COD, an explicitly labeled development simulation and configurable Razorpay test checkout.
+Product and stock changes reach the API before persistence. Ordering reserves eligible batches and slot capacity in a single transaction. Customer and operational dashboards read the same order records. Payment options include COD, an explicitly labeled development simulation and configurable Razorpay test or live checkout.
 
 ## Architecture
 
@@ -131,3 +131,15 @@ Run these commands with the local replica set available and the backend environm
 
 Consult [TASKS.md](TASKS.md) for verified scope and acceptance gaps. External provider delivery, cloud deployment, physical GPS, TURN traversal and disaster recovery require configured staging infrastructure. See [system design](docs/SYSTEM_DESIGN.md) for operational limits.
 
+
+### Owner-controlled production integrations
+
+No provider account, secret or shared administrator password is included. Set the following in the backend's private environment (never commit a real `.env`):
+
+- **Administrator:** build the backend, then set `ADMIN_EMAIL`, `ADMIN_NAME`, and `ADMIN_PASSWORD` (12+ characters) temporarily and run `npm run create-admin -w backend` from a trusted shell. The command creates a new verified administrator, refuses existing email addresses, and does not reset or elevate existing accounts. Remove the password environment variable afterwards. Both administrator and customer use the same login page.
+- **Google:** create a Google Identity Services Web OAuth client, authorize the deployed frontend origin, and set its public client ID as both backend `GOOGLE_CLIENT_ID` and frontend `VITE_GOOGLE_CLIENT_ID`. Rebuild the frontend. Existing email/password accounts are not silently linked to Google accounts.
+- **SMTP:** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and authorized sender `SMTP_FROM`. Production requires TLS and has connection timeouts; use your provider's SMTP credentials/app password, not your personal account password. Set `CLIENT_URL` to the public HTTPS storefront so verification/reset links are correct.
+- **Razorpay:** use `RAZORPAY_MODE=test` with test keys for staging. For real payments, the owner must activate an eligible Razorpay merchant account, confirm it supports the shop's **NPR** currency and jurisdiction, configure automatic capture, and set `RAZORPAY_MODE=live`, `RAZORPAY_KEY_ID=rzp_live_...`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` on the production backend. Live mode requires `NODE_ENV=production` and an HTTPS `CLIENT_URL`. Configure the webhook at `https://<api-host>/api/v1/payments/webhook` with payment.captured and payment.failed. Run a provider sandbox test and complete the merchant go-live checklist before accepting real money. Keep separate staging/production databases and secrets; legacy payment orders are treated as test orders. No real card details or secret keys are collected by this application. COD remains available without Razorpay.
+- **Reverse proxy:** set `TRUST_PROXY_HOPS` to the verified number of trusted hops only, and ensure the edge sanitizes forwarded headers. The Docker nginx path sets one hop. Do not expose the backend directly when trusting a proxy. Rate limiting is in-memory per backend instance; use a shared limiter before scaling horizontally.
+
+The private backend environment carries SMTP/Razorpay secrets; only public Google client IDs are built into the storefront. Production provider credentials and merchant eligibility must be verified by the owner.

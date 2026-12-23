@@ -5,7 +5,7 @@ import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
-import nodemailer from "nodemailer";
+import { mailTransport } from "./mail.js";
 import { User, Token } from "./models.js";
 import { cfg, prod } from "./config.js";
 export function fail(status: number, message: string): never {
@@ -104,14 +104,7 @@ async function mailToken(u: any, kind: string) {
   });
   const url = cfg.CLIENT_URL + "/" + kind + "#" + raw;
   if (process.env.SMTP_HOST) {
-    await nodemailer
-      .createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        auth: process.env.SMTP_USER
-          ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-          : undefined,
-      })
+    await mailTransport()
       .sendMail({
         from: process.env.SMTP_FROM || "Fresh Shope <shop@localhost>",
         to: u.email,

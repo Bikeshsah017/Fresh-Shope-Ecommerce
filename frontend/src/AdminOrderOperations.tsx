@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, get, err, rs, useShop } from "./state";
-import { Form, Field } from "./customer";
+import { Form, Field } from "./forms";
 export function AdminOrderOperations({
   order: o,
   refresh,

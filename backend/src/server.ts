@@ -27,6 +27,8 @@ await migrateMarket();
 await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
 const app = express();
 app.disable("x-powered-by");
+// Trust only the known number of proxy hops; never blindly trust forwarded headers.
+app.set("trust proxy", cfg.TRUST_PROXY_HOPS || false);
 app.use("/api", (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
@@ -37,8 +39,16 @@ const tileOrigin = new URL(
 app.use(
   helmet({
     referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+    crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
     contentSecurityPolicy: {
-      directives: { imgSrc: ["'self'", "data:", tileOrigin] },
+      directives: {
+        scriptSrc: ["'self'", "https://accounts.google.com/gsi/client", "https://checkout.razorpay.com"],
+        frameSrc: ["'self'", "https://accounts.google.com", "https://api.razorpay.com", "https://checkout.razorpay.com"],
+        connectSrc: ["'self'", "https://accounts.google.com/gsi/", "https://api.razorpay.com", "https://checkout.razorpay.com", "https://lumberjack.razorpay.com", "https://fcmregistrations.googleapis.com", "https://firebaseinstallations.googleapis.com"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://accounts.google.com/gsi/style"],
+        imgSrc: ["'self'", "data:", "blob:", tileOrigin, "https://res.cloudinary.com", "https://*.googleusercontent.com", "https://*.razorpay.com"],
+        upgradeInsecureRequests: cfg.NODE_ENV === "production" ? [] : null,
+      },
     },
   }),
   cors({ origin: origins, credentials: true }),

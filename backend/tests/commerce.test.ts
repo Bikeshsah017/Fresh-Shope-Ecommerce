@@ -24,8 +24,11 @@ const env = {
   MONGODB_URI: uri.href,
   JWT_ACCESS_SECRET: secret,
   PORT: String(port),
-  REDIS_URL: "",
+  REDIS_URL: process.env.CI ? "redis://127.0.0.1:6379" : "",
   SMTP_HOST: "",
+  GOOGLE_CLIENT_ID: "",
+  TRUST_PROXY_HOPS: "1",
+  RAZORPAY_MODE: "test",
   RAZORPAY_WEBHOOK_SECRET: secret,
   RAZORPAY_KEY_ID: "rzp_test_fixture",
   RAZORPAY_KEY_SECRET: secret,
@@ -760,4 +763,49 @@ test("serviceability selects the nearest store serving the confirmed postcode", 
     }),
     null,
   );
+});
+
+test("malformed signed webhook events return 4xx instead of crashing", async () => {
+  const body = { event: "payment.captured" };
+  const signature = createHmac("sha256", secret).update(JSON.stringify(body)).digest("hex");
+  assert.equal((await request("POST", "/payments/webhook", null, body, { "x-razorpay-signature": signature })).status, 422);
+  const bad = await fetch(base + "/api/v1/payments/webhook", { method: "POST", headers: { "Content-Type": "text/plain" }, body: "invalid" });
+  assert.equal(bad.status, 415);
+  const invalid = "{";
+  const signed = createHmac("sha256", secret).update(invalid).digest("hex");
+  assert.equal((await fetch(base + "/api/v1/payments/webhook", { method: "POST", headers: { "Content-Type": "application/json", "x-razorpay-signature": signed }, body: invalid })).status, 400);
+});
+
+test("account recovery tokens are single-use and invalidate old credentials", async () => {
+  const email = "audit-reset@fresh.example";
+  const account = await ok("POST", "/auth/register", null, { email, name: "Audit customer", password: secret });
+  await ok("POST", "/auth/forgot", null, { email });
+  const link = await readFile(path.join(dir, ".local/mail", account.user.id + "-reset.txt"), "utf8");
+  const token = new URL(link).hash.slice(1);
+  const password = randomBytes(32).toString("hex");
+  await ok("POST", "/auth/reset", null, { token, password });
+  assert.equal((await request("POST", "/auth/reset", null, { token, password })).status, 400);
+  assert.equal((await request("POST", "/auth/login", null, { email, password: secret })).status, 401);
+  assert.equal((await request("GET", "/orders", account.access)).status, 401);
+  assert.equal((await request("POST", "/auth/login", null, { email, password })).status, 200);
+});
+
+test("catalog handles 100 concurrent requests on the seeded database", async () => {
+  const results = await Promise.all(Array.from({length:100}, () => request("GET", "/products?limit=20")));
+  assert.ok(results.every(r => r.status === 200 && r.data?.length === 20));
+});
+
+test("hosted provider scripts are allowed by the CSP; arbitrary scripts are not", async () => {
+  const response = await fetch(base + "/health");
+  const csp = response.headers.get("content-security-policy");
+  assert.match(csp, /script-src 'self' https:\/\/accounts\.google\.com\/gsi\/client https:\/\/checkout\.razorpay\.com/);
+  assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
+  assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin-allow-popups");
+});
+
+test("trusted reverse proxy keeps distinct client rate limits", async () => {
+  const first = { "X-Forwarded-For": "192.0.2.10" };
+  for (let i = 0; i < 40; i++) assert.equal((await request("POST", "/auth/login", null, {}, first)).status, 422);
+  assert.equal((await request("POST", "/auth/login", null, {}, first)).status, 429);
+  assert.equal((await request("POST", "/auth/login", null, {}, { "X-Forwarded-For": "192.0.2.11" })).status, 422);
 });
