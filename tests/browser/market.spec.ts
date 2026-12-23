@@ -141,6 +141,17 @@ test("one sign-in page routes customers and administrators by account role", asy
   await page.goto("/login");
   await expect(page).toHaveURL(/\/admin$/);
 });
+for (const role of ["warehouse", "dispatch", "delivery", "support"]) {
+  test("shared login opens the dashboard for " + role, async ({ page }) => {
+    await page.goto("/dashboard");
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    await login(page, role);
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.goto("/admin");
+    await expect(page.getByText("This account has the " + role + " role.", { exact: false })).toBeVisible();
+  });
+}
 test("responsive storefront, search, guest basket merge and COD checkout", async ({
   page,
 }) => {

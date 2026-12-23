@@ -23,6 +23,8 @@ Object.assign(process.env, {
   WEB_DIST: path.join(root, "frontend/dist"),
   REDIS_URL: "",
   SMTP_HOST: "",
+  // User-customized development logins must never leak into browser test fixtures.
+  ...Object.fromEntries(["admin", "warehouse", "dispatch", "support", "delivery", "customer"].flatMap(role => [["DEV_" + role.toUpperCase() + "_EMAIL", role + "@fresh.example"], ["DEV_" + role.toUpperCase() + "_PASSWORD", randomBytes(24).toString("base64url")]])),
 });
 await fs.writeFile(
   ".local/browser-fixture.json",
