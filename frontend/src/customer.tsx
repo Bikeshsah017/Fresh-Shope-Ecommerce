@@ -1047,8 +1047,6 @@ export function Assistant() {
 }
 export function Account() {
   const { user, logout, notify } = useShop();
-  const nav = useNavigate();
-  const qc = useQueryClient();
   return (
     <>
       <h1>My account</h1>
@@ -1090,9 +1088,11 @@ export function Account() {
           </Form>
           <button
             onClick={async () => {
-              await logout();
-              qc.clear();
-              nav("/");
+              try {
+                await logout();
+              } catch (e) {
+                notify(err(e));
+              }
             }}
           >
             Sign out

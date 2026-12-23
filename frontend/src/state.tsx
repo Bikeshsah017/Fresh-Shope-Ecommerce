@@ -224,9 +224,9 @@ export function Provider({ children }: { children: ReactNode }) {
     await queue.current;
     await api.post("/auth/logout");
     access = "";
-    basketReady.current = false;
-    U(null);
-    put(guest());
+    // Reload the public storefront after logout so a protected route cannot
+    // race the redirect, and no previous account's cached data stays in memory.
+    window.location.replace("/");
   }
   return (
     <Context.Provider

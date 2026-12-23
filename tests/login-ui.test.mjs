@@ -31,6 +31,10 @@ async function mockPage(role, { basketFailure = false, verified = true } = {}) {
     } else if (path.endsWith("/auth/login")) {
       logged = true;
       body = { data: session };
+    } else if (path.endsWith("/auth/logout")) {
+      logged = false;
+      status = 200;
+      body = { data: "Signed out" };
     } else if (path.endsWith("/basket")) {
       status = basketFailure ? 503 : 200;
       body = basketFailure
@@ -106,6 +110,19 @@ test("unverified customer can request a verification link from their account", a
     await page
       .getByRole("button", { name: "Resend verification email" })
       .waitFor();
+  } finally {
+    await context.close();
+  }
+});
+test("sign out returns to public storefront and protected account requires login again", async () => {
+  const { context, page, session } = await mockPage("customer");
+  try {
+    await signIn(page, session, "/account");
+    await page.waitForURL(base + "/account");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.waitForURL(base + "/");
+    await page.goto(base + "/account");
+    await page.waitForURL(base + "/login");
   } finally {
     await context.close();
   }
