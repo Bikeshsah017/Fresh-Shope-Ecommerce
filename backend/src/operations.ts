@@ -1,3 +1,4 @@
+import type mongoose from "mongoose";
 import { reportingNpr } from "./nepal.js";
 import { blocked } from "./management.js";
 import { Router } from "express";
@@ -16,7 +17,7 @@ import {
   Location,
 } from "./models.js";
 import { id, stockRows } from "./catalog.js";
-import { active, gatewayReady } from "./orders.js";
+import { active, gatewayMode, gatewayReady } from "./orders.js";
 import { prod } from "./config.js";
 export async function members(room: string) {
   const [kind, key] = room.split(":");
@@ -56,12 +57,12 @@ ops.get(
         "status slotLabel partner store slotEnd estimatedArrival +deliveryIssue",
       )
       .sort("-updatedAt")
-      .lean();
+      .lean<{ _id: mongoose.Types.ObjectId; status: string; slotLabel?: string; store?: string; partner?: mongoose.Types.ObjectId; estimatedArrival?: Date; deliveryIssue?: string; slotEnd?: Date }[]>();
     const points = await Location.find({
       order: { $in: orders.map((o) => o._id) },
     })
       .select("order point accuracy at simulated")
-      .lean();
+      .lean<{ order: mongoose.Types.ObjectId; point: unknown; accuracy: number; at: Date; simulated: boolean }[]>();
     const locations = new Map(points.map((p) => [String(p.order), p]));
     res.json({
       data: orders.map((o) => ({
@@ -163,13 +164,13 @@ ops.get("/integrations", (_req, res) =>
   res.json({
     data: {
       payments: gatewayReady()
-        ? "Razorpay test"
+        ? "Razorpay " + gatewayMode()
         : prod
           ? "COD only"
           : "COD + labeled simulation",
       email: process.env.SMTP_HOST
         ? "SMTP configured"
-        : "Local development outbox",
+        : prod ? "Email not configured" : "Local development outbox",
       assistant: process.env.AI_API_KEY
         ? "Provider configured"
         : "Catalog search fallback",

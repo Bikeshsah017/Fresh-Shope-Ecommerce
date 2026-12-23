@@ -37,7 +37,8 @@ import {
 } from "recharts";
 import { api, get, err, rs, useShop } from "./state";
 import { Dashboard } from "./staff";
-import { Support, Form, Field } from "./customer";
+import { Form, Field } from "./forms";
+import { Support } from "./customer";
 import { Fleet } from "./OperationsOverview";
 import { Room } from "./room";
 import { AdminTools } from "./Extras";

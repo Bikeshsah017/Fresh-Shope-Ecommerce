@@ -5,7 +5,7 @@ import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
-import nodemailer from "nodemailer";
+import { mailTransport } from "./mail.js";
 import { User, Token } from "./models.js";
 import { cfg, prod } from "./config.js";
 export function fail(status: number, message: string): never {
@@ -70,6 +70,7 @@ async function issue(
   u: any,
   res: any,
   family = randomBytes(24).toString("hex"),
+  verificationEmailSent?: boolean,
 ) {
   if(!u || u.restricted)fail(403,"Account unavailable.");
   const raw = randomBytes(48).toString("base64url");
@@ -84,6 +85,7 @@ async function issue(
   res.json({
     data: {
       user: profile(u),
+      verificationEmailSent,
       access: jwt.sign({ sid: family }, cfg.JWT_ACCESS_SECRET, {
         subject: String(u._id),
         issuer: "fresh-shope",
@@ -102,14 +104,7 @@ async function mailToken(u: any, kind: string) {
   });
   const url = cfg.CLIENT_URL + "/" + kind + "#" + raw;
   if (process.env.SMTP_HOST) {
-    await nodemailer
-      .createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        auth: process.env.SMTP_USER
-          ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-          : undefined,
-      })
+    await mailTransport()
       .sendMail({
         from: process.env.SMTP_FROM || "Fresh Shope <shop@localhost>",
         to: u.email,
@@ -127,13 +122,11 @@ async function mailToken(u: any, kind: string) {
 const email = z.string().email().max(254).trim().toLowerCase();
 const password = z.string().min(10).max(128);
 export const accounts = Router();
+// Session refreshes and logout should not exhaust the password-attempt budget.
+accounts.use(rateLimit({ windowMs: 60000, limit: 120, standardHeaders: true, legacyHeaders: false }));
 accounts.use(
-  rateLimit({
-    windowMs: 60000,
-    limit: 40,
-    standardHeaders: true,
-    legacyHeaders: false,
-  }),
+  ["/login", "/google", "/register", "/forgot", "/reset", "/verify", "/resend-verification"],
+  rateLimit({ windowMs: 60000, limit: 40, standardHeaders: true, legacyHeaders: false }),
 );
 accounts.post("/google", async (req, res) => {
   const audience = process.env.GOOGLE_CLIENT_ID;
@@ -168,9 +161,16 @@ accounts.post("/register", async (req, res) => {
     email: v.email,
     hash: await argon2.hash(v.password, { type: argon2.argon2id }),
   });
-  await mailToken(u, "verify");
+  // A temporary mail provider failure must not strand an already-created account.
+  let sent = true;
+  try {
+    await mailToken(u, "verify");
+  } catch {
+    sent = false;
+    console.error("Account verification email could not be delivered.");
+  }
   res.status(201);
-  await issue(u, res);
+  await issue(u, res, undefined, sent);
 });
 accounts.post("/login", async (req, res) => {
   const v = z.object({ email, password: z.string().max(128) }).parse(req.body);
@@ -197,8 +197,24 @@ accounts.post("/logout", async (req, res) => {
 });
 accounts.post("/forgot", async (req, res) => {
   const u = await User.findOne({ email: email.parse(req.body.email) });
-  if (u) await mailToken(u, "reset");
+  if (u) {
+    try {
+      await mailToken(u, "reset");
+    } catch {
+      console.error("Account recovery email could not be delivered.");
+    }
+  }
   res.json({ data: "If the account exists, a recovery link is on its way." });
+});
+accounts.post("/resend-verification", auth, async (_req, res) => {
+  const u = res.locals.user;
+  if (u.verified) return res.json({ data: "Email already verified." });
+  try {
+    await mailToken(u, "verify");
+  } catch {
+    fail(503, "Verification email is temporarily unavailable. Please retry later.");
+  }
+  res.json({ data: "Verification link sent." });
 });
 for (const kind of ["reset", "verify"])
   accounts.post("/" + kind, async (req, res) => {

@@ -24,11 +24,15 @@ const env = {
   MONGODB_URI: uri.href,
   JWT_ACCESS_SECRET: secret,
   PORT: String(port),
-  REDIS_URL: "",
+  REDIS_URL: process.env.CI ? "redis://127.0.0.1:6379" : "",
   SMTP_HOST: "",
+  GOOGLE_CLIENT_ID: "",
+  TRUST_PROXY_HOPS: "1",
+  RAZORPAY_MODE: "test",
   RAZORPAY_WEBHOOK_SECRET: secret,
   RAZORPAY_KEY_ID: "rzp_test_fixture",
   RAZORPAY_KEY_SECRET: secret,
+  ...Object.fromEntries(["admin", "warehouse", "dispatch", "support", "delivery", "customer"].flatMap(role => [["DEV_" + role.toUpperCase() + "_EMAIL", role + "@fresh.example"], ["DEV_" + role.toUpperCase() + "_PASSWORD", randomBytes(24).toString("base64url")]])),
 };
 let dir, server, db, credentials;
 const auths = {};
@@ -65,6 +69,18 @@ test("admin catalog CRUD, inventory adjustment and archival", async () => {
   assert.equal(product.price, 14000);
   await ok("DELETE", "/products/" + p._id, t);
   assert.equal((await request("GET", "/products/test-pears")).status, 404);
+});
+test("catalog supports filtered wishlist IDs including variants and paginated offers", async () => {
+  const all = await ok("GET", "/products?limit=200&variants=true");
+  const variant = all.find((p) => p.parent);
+  assert.ok(variant);
+  const match = await ok("GET", "/products?variants=true&ids=" + variant._id);
+  assert.equal(match.length, 1);
+  assert.equal(match[0]._id, variant._id);
+  const offered = await request("GET", "/products?offers=true&limit=2");
+  assert.equal(offered.status, 200);
+  assert.ok(offered.data.every((p) => p.original > p.price));
+  assert.ok(offered.body.meta.total >= offered.data.length);
 });
 test("ticket assignment, escalation and resolution restrict conversation membership", async () => {
   const customer = auths.customer.access,
@@ -197,6 +213,12 @@ test("registration creates customers, rotates sessions, rejects reused refresh c
   assert.equal(r.status, 201);
   other = r.data;
   assert.equal(other.user.role, "customer");
+  assert.equal(other.user.verified, false);
+  assert.equal((await request("POST", "/orders", other.access, {})).status, 403);
+  await ok("POST", "/auth/resend-verification", other.access);
+  const link = await readFile(path.join(dir, ".local/mail", other.user.id + "-verify.txt"), "utf8");
+  await ok("POST", "/auth/verify", null, { token: new URL(link).hash.slice(1) });
+
   const headers = { Cookie: r.cookie, Origin: "http://localhost:5173" };
   assert.equal(
     (await request("POST", "/auth/refresh", null, {}, headers)).status,
@@ -742,4 +764,62 @@ test("serviceability selects the nearest store serving the confirmed postcode", 
     }),
     null,
   );
+});
+
+test("malformed signed webhook events return 4xx instead of crashing", async () => {
+  const body = { event: "payment.captured" };
+  const signature = createHmac("sha256", secret).update(JSON.stringify(body)).digest("hex");
+  assert.equal((await request("POST", "/payments/webhook", null, body, { "x-razorpay-signature": signature })).status, 422);
+  const bad = await fetch(base + "/api/v1/payments/webhook", { method: "POST", headers: { "Content-Type": "text/plain" }, body: "invalid" });
+  assert.equal(bad.status, 415);
+  const invalid = "{";
+  const signed = createHmac("sha256", secret).update(invalid).digest("hex");
+  assert.equal((await fetch(base + "/api/v1/payments/webhook", { method: "POST", headers: { "Content-Type": "application/json", "x-razorpay-signature": signed }, body: invalid })).status, 400);
+});
+
+test("account recovery tokens are single-use and invalidate old credentials", async () => {
+  const email = "audit-reset@fresh.example";
+  const account = await ok("POST", "/auth/register", null, { email, name: "Audit customer", password: secret });
+  await ok("POST", "/auth/forgot", null, { email });
+  const link = await readFile(path.join(dir, ".local/mail", account.user.id + "-reset.txt"), "utf8");
+  const token = new URL(link).hash.slice(1);
+  const password = randomBytes(32).toString("hex");
+  await ok("POST", "/auth/reset", null, { token, password });
+  assert.equal((await request("POST", "/auth/reset", null, { token, password })).status, 400);
+  assert.equal((await request("POST", "/auth/login", null, { email, password: secret })).status, 401);
+  assert.equal((await request("GET", "/orders", account.access)).status, 401);
+  assert.equal((await request("POST", "/auth/login", null, { email, password })).status, 200);
+});
+
+test("catalog handles 100 concurrent requests on the seeded database", async () => {
+  const results = await Promise.all(Array.from({length:100}, () => request("GET", "/products?limit=20")));
+  assert.ok(results.every(r => r.status === 200 && r.data?.length === 20));
+});
+
+test("hosted provider scripts are allowed by the CSP; arbitrary scripts are not", async () => {
+  const response = await fetch(base + "/health");
+  const csp = response.headers.get("content-security-policy");
+  assert.match(csp, /script-src 'self' https:\/\/accounts\.google\.com\/gsi\/client https:\/\/checkout\.razorpay\.com/);
+  assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
+  assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin-allow-popups");
+});
+
+test("trusted reverse proxy keeps distinct client rate limits", async () => {
+  const first = { "X-Forwarded-For": "192.0.2.10" };
+  // Expired session refreshes are governed by a separate, broader limit.
+  for (let i = 0; i < 45; i++) assert.equal((await request("POST", "/auth/refresh", null, {}, first)).status, 401);
+  for (let i = 0; i < 40; i++) assert.equal((await request("POST", "/auth/login", null, {}, first)).status, 422);
+  assert.equal((await request("POST", "/auth/login", null, {}, first)).status, 429);
+  assert.equal((await request("POST", "/auth/login", null, {}, { "X-Forwarded-For": "192.0.2.11" })).status, 422);
+});
+
+test("one login endpoint authenticates all six configured development roles", async () => {
+  for (const role of ["admin", "warehouse", "dispatch", "support", "delivery", "customer"]) {
+    assert.equal(auths[role].user.role, role);
+    const prefix = "DEV_" + role.toUpperCase();
+    const credentials = { email: env[prefix + "_EMAIL"], password: env[prefix + "_PASSWORD"], role: "admin" };
+    const login = await ok("POST", "/auth/login", null, credentials);
+    assert.equal(login.user.role, role);
+    if (role !== "admin") assert.equal((await request("GET", "/admin/orders", login.access)).status, 403);
+  }
 });

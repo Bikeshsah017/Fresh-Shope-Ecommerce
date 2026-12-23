@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { Redis } from "ioredis";
 import { Queue, Worker } from "bullmq";
-import nodemailer from "nodemailer";
+import { mailTransport } from "./mail.js";
 import { createAdapter } from "@socket.io/redis-adapter";
 import type { Server } from "socket.io";
 import multer from "multer";
@@ -11,7 +11,7 @@ import { v2 as cloudinary } from "cloudinary";
 import rateLimit from "express-rate-limit";
 import { auth, allow, fail } from "./auth.js";
 import { id } from "./catalog.js";
-import { active, totals, gateway } from "./orders.js";
+import { active, totals, gateway, assertPaymentMode } from "./orders.js";
 import {
   Order,
   Store,
@@ -184,6 +184,8 @@ services.patch("/refunds/:id", allow("admin"), async (req, res) => {
     if (!refund) fail(409, "Refund unavailable.");
     const order = await Order.findById(refund.order);
     if (order.method === "RAZORPAY") {
+      assertPaymentMode(order);
+      if (!order.paymentId) fail(409, "Provider payment unavailable.");
       const body = {
         amount: order.total,
         speed: "normal",
@@ -356,14 +358,7 @@ export async function background(io: Server) {
       const u = await User.findById(notice.user).select("+pushTokens");
       if (!u) return;
       if (job.name === "email" && process.env.SMTP_HOST)
-        await nodemailer
-          .createTransport({
-            host: process.env.SMTP_HOST,
-            port: Number(process.env.SMTP_PORT || 587),
-            auth: process.env.SMTP_USER
-              ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-              : undefined,
-          })
+        await mailTransport()
           .sendMail({
             from: process.env.SMTP_FROM,
             to: u.email,

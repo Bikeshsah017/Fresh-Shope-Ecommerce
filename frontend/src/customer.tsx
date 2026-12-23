@@ -1,94 +1,29 @@
-import { AdminOrderOperations } from "./AdminOrderOperations";
-import { Replacements } from "./Fulfillment";
-import { Push } from "./Push";
 import { GoogleLogin } from "./GoogleLogin";
-import { Button } from "./components/ui/button";
-import { useEffect, useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { loginDestination } from "./loginDestination";
+import { Form, Field } from "./forms";
+export { Form, Field } from "./forms";
+import { lazy, useEffect, useState } from "react";
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Minus, ArrowRight, Trash2, Eye, EyeOff } from "lucide-react";
-import { api, get, err, rs, useShop } from "./state";
+import { api, get, err, rs, useShop, refresh } from "./state";
 import { useProducts } from "./Market";
 import { Empty, Photo } from "./ui";
-import { Room } from "./room";
-import { Tracking } from "./tracking";
-export function Form({
-  children,
-  submit,
-  label,
-  disabled = false,
-}: {
-  children?: React.ReactNode;
-  submit: (v: Record<string, string>) => Promise<void>;
-  label: string;
-  disabled?: boolean;
-}) {
-  const [busy, B] = useState(false),
-    [error, E] = useState("");
-  async function send(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy || disabled) return;
-    B(true);
-    E("");
-    try {
-      await submit(
-        Object.fromEntries(new FormData(e.currentTarget)) as Record<
-          string,
-          string
-        >,
-      );
-    } catch (x) {
-      E(err(x));
-    } finally {
-      B(false);
-    }
-  }
-  return (
-    <form className="form" onSubmit={send}>
-      {children}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      <Button disabled={busy || disabled}>
-        {busy ? "Please wait…" : label}
-      </Button>
-    </form>
-  );
-}
-export function Field({
-  name,
-  label,
-  type = "text",
-  required = true,
-  defaultValue,
-  minLength,
-}: {
-  name: string;
-  label: string;
-  type?: string;
-  required?: boolean;
-  defaultValue?: string;
-  minLength?: number;
-}) {
-  return (
-    <label>
-      {label}
-      <input
-        name={name}
-        type={type}
-        required={required}
-        defaultValue={defaultValue}
-        minLength={minLength}
-      />
-    </label>
-  );
-}
+const AdminOrderOperations = lazy(() => import("./AdminOrderOperations").then(m => ({default: m.AdminOrderOperations})));
+const Replacements = lazy(() => import("./Fulfillment").then(m => ({default: m.Replacements})));
+const Push = lazy(() => import("./Push").then(m => ({default: m.Push})));
+const Room = lazy(() => import("./room").then(m => ({default: m.Room})));
+const Tracking = lazy(() => import("./tracking").then(m => ({default: m.Tracking})));
 export function AuthPage() {
   const loc = useLocation();
-  const mode = loc.pathname.slice(1),
-    { login, notify } = useShop(),
+  const mode = loc.pathname.replace(/^\/|\/$/g, "").toLowerCase(),
+    { login, notify, user, ready } = useShop(),
     nav = useNavigate();
   const titles: Record<string, string> = {
     login: "Welcome back",
@@ -97,6 +32,9 @@ export function AuthPage() {
     reset: "Choose a new password",
     verify: "Verify your email",
   };
+  if (mode === "login" && !ready) return <p>Loading account…</p>;
+  if (mode === "login" && user)
+    return <Navigate to={loginDestination(user.role, loc.state?.from)} replace />;
   return (
     <div className="panel narrow">
       <img
@@ -115,15 +53,17 @@ export function AuthPage() {
           });
           if (["login", "register"].includes(mode)) {
             await login(r.data.data);
-            nav(
-              loc.state?.from ||
-                (r.data.data.user.role === "admin"
-                  ? "/admin"
-                  : r.data.data.user.role === "customer"
-                    ? "/"
-                    : "/dashboard"),
-            );
+            if (mode === "register")
+              notify(r.data.data.verificationEmailSent
+                ? "Account created. Check your email to verify before checkout."
+                : "Account created. Email delivery failed; resend from My account.");
+            nav(loginDestination(r.data.data.user.role, loc.state?.from), {
+              replace: true,
+            });
           } else {
+            if (mode === "verify" && user) {
+              await refresh().then(login).catch(() => {});
+            }
             notify(r.data.data);
             nav("/login");
           }
@@ -137,10 +77,14 @@ export function AuthPage() {
           <PasswordField signingIn={mode === "login"} />
         )}
       </Form>
-      {mode === "login" && <GoogleLogin />}
+      {mode === "login" && <GoogleLogin from={loc.state?.from} />}
       <div className="links">
-        <Link to="/register">Create account</Link>
-        <Link to="/login">Sign in</Link>
+        <Link to="/register" state={loc.state}>
+          Create account
+        </Link>
+        <Link to="/login" state={loc.state}>
+          Sign in
+        </Link>
         <Link to="/forgot">Forgot password?</Link>
       </div>
     </div>
@@ -363,6 +307,7 @@ export function Checkout() {
     stores.isSuccess &&
     !areas.includes(deliveryPostcode);
   const ready =
+    user?.verified &&
     addresses.isSuccess &&
     stores.isSuccess &&
     areas.includes(deliveryPostcode) &&
@@ -373,6 +318,11 @@ export function Checkout() {
   return (
     <>
       <h1>Checkout</h1>
+      {!user?.verified && (
+        <p className="error" role="alert">
+          Verify your email before placing an order. <Link to="/account">Open my account</Link>
+        </p>
+      )}
       <Form
         label="Place order"
         disabled={!ready}
@@ -597,7 +547,7 @@ export function Checkout() {
                   </option>
                 )}
                 {status.data?.payments?.includes("Razorpay") && (
-                  <option value="RAZORPAY">Razorpay test checkout</option>
+                  <option value="RAZORPAY">{status.data?.payments === "Razorpay live" ? "Razorpay — online payment" : "Razorpay — test checkout"}</option>
                 )}
               </select>
             </label>
@@ -707,9 +657,10 @@ export function OrderPage() {
           document.head.appendChild(el);
         });
       const options = (await api.post("/orders/" + id + "/payment")).data.data;
+      const { mode, ...checkoutOptions } = options;
       new (window as any).Razorpay({
-        ...options,
-        name: "Fresh Shope · Test payment",
+        ...checkoutOptions,
+        name: mode === "live" ? "Fresh Shope" : "Fresh Shope · Test payment",
         handler: async (v: any) => {
           try {
             await api.post("/orders/" + id + "/verify-payment", v);
@@ -775,7 +726,7 @@ export function OrderPage() {
           </p>
           {user?.role === "customer" && o.status === "PENDING_PAYMENT" && (
             <button className="primary" onClick={() => void pay()}>
-              Open test payment
+              {o.paymentMode === "live" ? "Pay securely" : "Open test payment"}
             </button>
           )}
           {(user?.role === "customer" || user?.role === "admin") && (
@@ -1025,8 +976,6 @@ export function Assistant() {
 }
 export function Account() {
   const { user, logout, notify } = useShop();
-  const nav = useNavigate();
-  const qc = useQueryClient();
   return (
     <>
       <h1>My account</h1>
@@ -1034,6 +983,14 @@ export function Account() {
         <div className="panel">
           <h2>{user?.name}</h2>
           <p>{user?.email}</p>
+          {user?.role === "customer" && !user.verified && (
+            <>
+              <p>Verify your email before checkout.</p>
+              <Form label="Resend verification email" submit={async () => {
+                notify((await api.post("/auth/resend-verification")).data.data);
+              }} />
+            </>
+          )}
           <div className="links">
             {[
               "orders",
@@ -1060,9 +1017,11 @@ export function Account() {
           </Form>
           <button
             onClick={async () => {
-              await logout();
-              qc.clear();
-              nav("/");
+              try {
+                await logout();
+              } catch (e) {
+                notify(err(e));
+              }
             }}
           >
             Sign out

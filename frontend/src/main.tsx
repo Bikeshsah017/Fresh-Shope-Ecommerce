@@ -42,23 +42,21 @@ import "./style.css";
 import { Provider, useShop, get } from "./state";
 import { Home, Shop, Detail } from "./Market";
 import type { Product } from "@fresh/contracts";
-import { LocationPicker } from "./LocationPicker";
 import { VoiceSearch } from "./VoiceSearch";
 import { Compared } from "./Compare";
-import { Activity } from "./Extras";
-import {
-  AuthPage,
-  Account,
-  Orders,
-  OrderPage,
-  BasketPage,
-  Checkout,
-  Assistant,
-  Support,
-  Notifications,
-  Addresses,
-} from "./customer";
 import { lazy, Suspense } from "react";
+const LocationPicker = lazy(() => import("./LocationPicker").then(m => ({default: m.LocationPicker})));
+const Activity = lazy(() => import("./Extras").then(m => ({default: m.Activity})));
+const AuthPage = lazy(() => import("./customer").then(m => ({default: m.AuthPage})));
+const Account = lazy(() => import("./customer").then(m => ({default: m.Account})));
+const Orders = lazy(() => import("./customer").then(m => ({default: m.Orders})));
+const OrderPage = lazy(() => import("./customer").then(m => ({default: m.OrderPage})));
+const BasketPage = lazy(() => import("./customer").then(m => ({default: m.BasketPage})));
+const Checkout = lazy(() => import("./customer").then(m => ({default: m.Checkout})));
+const Assistant = lazy(() => import("./customer").then(m => ({default: m.Assistant})));
+const Support = lazy(() => import("./customer").then(m => ({default: m.Support})));
+const Notifications = lazy(() => import("./customer").then(m => ({default: m.Notifications})));
+const Addresses = lazy(() => import("./customer").then(m => ({default: m.Addresses})));
 const AdminConsole = lazy(() => import("./AdminConsole"));
 const Dashboard = lazy(() =>
   import("./staff").then((m) => ({ default: m.Dashboard })),
@@ -77,12 +75,13 @@ function Gate({
   admin?: boolean;
 }) {
   const { user, ready } = useShop();
+  const location = useLocation();
   if (!ready) return <p>Loading account…</p>;
   if (!user)
     return (
       <Navigate
         to="/login"
-        state={{ from: window.location.pathname }}
+        state={{ from: location.pathname + location.search + location.hash }}
         replace
       />
     );
@@ -292,15 +291,18 @@ function Frame() {
                 <Phone size={15} />
                 Contact us
               </NavLink>
-              <NavLink to="/admin">
-                <Shield size={15} />
-                Admin panel
-              </NavLink>
+              {user?.role === "admin" && (
+                <NavLink to="/admin">
+                  <Shield size={15} />
+                  Admin panel
+                </NavLink>
+              )}
             </nav>
           </header>
         </>
       )}
       <main className={adminView ? "operations-wrap" : "wrap"}>
+        <Suspense fallback={<p role="status">Loading page…</p>}>
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/shop" element={<Shop />} />
@@ -362,6 +364,7 @@ function Frame() {
           />
           <Route path="*" element={<Empty title="Page not found" />} />
         </Routes>
+        </Suspense>
       </main>
       {!adminView && (
         <>
@@ -445,6 +448,7 @@ function Frame() {
             >
               <X size={18} />
             </button>
+            <Suspense fallback={<p role="status">Loading…</p>}>
             {drawer ? (
               <BasketPage close={() => D(false)} />
             ) : (
@@ -456,6 +460,7 @@ function Frame() {
                 }}
               />
             )}
+            </Suspense>
           </section>
         </div>
       )}

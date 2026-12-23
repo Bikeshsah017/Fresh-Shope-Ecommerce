@@ -1,6 +1,6 @@
 export type Role =
   "customer" | "admin" | "warehouse" | "dispatch" | "delivery" | "support";
-export type Account = { id: string; name: string; email: string; role: Role };
+export type Account = { id: string; name: string; email: string; role: Role; verified: boolean };
 export type Product = {
   _id: string;
   name: string;

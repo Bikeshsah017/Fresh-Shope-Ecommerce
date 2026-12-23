@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useProducts } from "./Market";
-import { Form, Field } from "./customer";
+import { Form, Field } from "./forms";
 import { api, err, useShop } from "./state";
 export function CatalogEditor() {
   const products = useProducts(),

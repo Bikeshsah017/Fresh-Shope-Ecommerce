@@ -45,7 +45,7 @@ export function totals(subtotal: number, percent: number, bps: number) {
     total: subtotal - discount + tax + fee,
   };
 }
-const hmac = (s: string, k: string) =>
+const hmac = (s: string | Buffer, k: string) =>
   createHmac("sha256", k).update(s).digest("hex");
 export function matches(a: string, b: string) {
   return (
@@ -109,16 +109,33 @@ export async function expireOrders() {
     });
 }
 const keyId = () => process.env.RAZORPAY_KEY_ID || "";
-export const gatewayReady = () =>
-  keyId().startsWith("rzp_test_") &&
-  !!process.env.RAZORPAY_KEY_SECRET &&
-  !!process.env.RAZORPAY_WEBHOOK_SECRET;
+export type PaymentMode = "test" | "live";
+export function gatewayMode(): PaymentMode | null {
+  const mode = process.env.RAZORPAY_MODE || "test";
+  if (mode !== "test" && mode !== "live") return null;
+  if (mode === "live" && (!prod || !cfg.CLIENT_URL.startsWith("https://"))) return null;
+  return keyId().startsWith("rzp_" + mode + "_") &&
+    !!process.env.RAZORPAY_KEY_SECRET &&
+    !!process.env.RAZORPAY_WEBHOOK_SECRET ? mode : null;
+}
+export const gatewayReady = () => gatewayMode() !== null;
+export function assertPaymentMode(order: { paymentMode?: string }) {
+  if (!gatewayReady() || (order.paymentMode || "test") !== gatewayMode())
+    fail(409, "Payment belongs to a different provider mode. Contact support.");
+}
+const paymentEntity = z.object({
+  id: z.string().regex(/^pay_[a-zA-Z0-9]+$/),
+  order_id: z.string().regex(/^order_[a-zA-Z0-9]+$/),
+  amount: z.number().int().positive(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  status: z.string(),
+});
 export async function gateway(
   path: string,
   body?: object,
   extra: Record<string, string> = {},
 ) {
-  if (!gatewayReady()) fail(503, "Test payment gateway is unavailable.");
+  if (!gatewayReady()) fail(503, "Payment gateway is unavailable.");
   const r = await fetch("https://api.razorpay.com/v1/" + path, {
     method: body ? "POST" : "GET",
     headers: {
@@ -132,14 +149,14 @@ export async function gateway(
     },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(10000),
-  });
+  }).catch(() => fail(502, "Payment provider unavailable."));
   if (!r.ok) fail(502, "Payment provider request failed.");
   return r.json() as Promise<any>;
 }
 export async function captured(pay: any, event: string) {
   await mongoose.connection.transaction(async (session) => {
     if (await Webhook.exists({ event }).session(session)) return;
-    const o = await Order.findOne({ gatewayId: pay.order_id }).session(session);
+    const o = await Order.findOne({ gatewayId: pay.order_id, method: "RAZORPAY" }).session(session);
     if (
       !o ||
       o.total !== pay.amount ||
@@ -147,6 +164,7 @@ export async function captured(pay: any, event: string) {
       pay.status !== "captured"
     )
       fail(409, "Payment could not be matched.");
+    assertPaymentMode(o);
     if (!o.paid) {
       o.paid = true;
       o.paidAt = new Date();
@@ -162,37 +180,27 @@ export async function captured(pay: any, event: string) {
   });
 }
 export async function webhook(req: any, res: any) {
+  if (!Buffer.isBuffer(req.body)) fail(415, "JSON webhook body required.");
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  if (
-    !secret ||
-    !matches(
-      hmac(req.body, secret),
-      String(req.headers["x-razorpay-signature"] || ""),
-    )
-  )
+  if (!secret || !gatewayReady() || !matches(hmac(req.body, secret), String(req.headers["x-razorpay-signature"] || "")))
     fail(400, "Invalid signature.");
-  const e = JSON.parse(req.body.toString());
-  if (e.event === "payment.captured")
-    await captured(
-      e.payload.payment.entity,
-      "capture-" + e.payload.payment.entity.id,
-    );
-  if (e.event === "payment.failed") {
-    const p = e.payload?.payment?.entity;
-    if (
-      !p ||
-      typeof p.id !== "string" ||
-      !/^pay_[a-zA-Z0-9]+$/.test(p.id) ||
-      typeof p.order_id !== "string" ||
-      p.status !== "failed"
-    )
-      fail(422, "Invalid failed payment event.");
-    const o = await Order.findOne({
-      method: "RAZORPAY",
-      gatewayId: p.order_id,
-    });
+  let json: unknown;
+  try { json = JSON.parse(req.body.toString("utf8")); }
+  catch { fail(400, "Invalid webhook JSON."); }
+  const e = z.object({ event: z.string(), payload: z.unknown().optional() }).parse(json);
+  if (e.event === "payment.captured" || e.event === "payment.failed") {
+    const p = z.object({ payment: z.object({ entity: paymentEntity }) }).parse(e.payload).payment.entity;
+    if (e.event === "payment.captured") {
+      if (p.status !== "captured") fail(422, "Invalid captured payment event.");
+      await captured(p, "capture-" + p.id);
+      res.sendStatus(204);
+      return;
+    }
+    if (p.status !== "failed") fail(422, "Invalid failed payment event.");
+    const o = await Order.findOne({ method: "RAZORPAY", gatewayId: p.order_id });
     if (!o || p.amount !== o.total || p.currency !== (o.currency || "INR"))
       fail(409, "Payment could not be matched.");
+    assertPaymentMode(o);
     const admins = await User.find({
       role: "admin",
       restricted: { $ne: true },
@@ -216,6 +224,8 @@ export async function webhook(req: any, res: any) {
 export const sales = Router();
 sales.use(auth);
 sales.post("/orders", allow("customer"), async (req, res) => {
+  if (!res.locals.user.verified)
+    fail(403, "Verify your email address before placing an order.");
   const v = z
     .object({
       key: z.string().uuid(),
@@ -328,6 +338,7 @@ sales.post("/orders", allow("customer"), async (req, res) => {
             ...v,
             contact: { email: res.locals.user.email, phone: v.phone },
             currency: "NPR",
+            paymentMode: v.method === "RAZORPAY" ? gatewayMode() : undefined,
             user,
             items,
             address: {
@@ -392,7 +403,7 @@ sales.get("/orders/:id", async (req, res) => {
       _id: { $in: [o.user, o.partner].filter(Boolean) },
     })
       .select("name")
-      .lean();
+      .lean<{ _id: mongoose.Types.ObjectId; name: string }[]>();
     const names = new Map(
       people.map((person) => [String(person._id), person.name]),
     );
@@ -558,10 +569,12 @@ sales.post("/orders/:id/payment", async (req, res) => {
   const o = await Order.findOne({
     _id: id.parse(req.params.id),
     user: res.locals.user._id,
+    method: "RAZORPAY",
     status: "PENDING_PAYMENT",
     reserveUntil: { $gt: new Date() },
   });
   if (!o) fail(409, "Payment reservation unavailable.");
+  assertPaymentMode(o);
   if (!o.gatewayId) {
     const g = await gateway("orders", {
       amount: o.total,
@@ -573,10 +586,12 @@ sales.post("/orders/:id/payment", async (req, res) => {
       { gatewayId: g.id },
     );
   }
-  const current = await Order.findById(o._id);
+  const current = await Order.findOne({ _id: o._id, status: "PENDING_PAYMENT", reserveUntil: { $gt: new Date() } });
+  if (!current?.gatewayId) fail(409, "Payment reservation unavailable.");
   res.json({
     data: {
       key: keyId(),
+      mode: gatewayMode(),
       order_id: current.gatewayId,
       amount: o.total,
       currency: o.currency || "INR",
@@ -607,8 +622,9 @@ sales.post("/orders/:id/verify-payment", async (req, res) => {
     )
   )
     fail(400, "Payment verification failed.");
-  const p = await gateway("payments/" + v.razorpay_payment_id);
-  if (p.order_id !== o.gatewayId) fail(409, "Payment mismatch.");
+  assertPaymentMode(o);
+  const p = paymentEntity.parse(await gateway("payments/" + v.razorpay_payment_id));
+  if (p.order_id !== o.gatewayId || p.id !== v.razorpay_payment_id) fail(409, "Payment mismatch.");
   await captured(p, "capture-" + p.id);
   res.sendStatus(204);
 });

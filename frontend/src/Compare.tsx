@@ -5,7 +5,7 @@ import { actions, prefs, usePrefs } from "./preferences";
 import { Card, Empty } from "./ui";
 import { useProducts } from "./Market";
 import { api, get, rs, useShop } from "./state";
-import { Form, Field } from "./customer";
+import { Form, Field } from "./forms";
 import type { Product } from "@fresh/contracts";
 export function ProductOptions({ product }: { product: Product }) {
   const { compare } = usePrefs(),

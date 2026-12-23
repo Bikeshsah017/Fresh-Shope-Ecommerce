@@ -14,7 +14,8 @@ import {
   Tooltip,
 } from "recharts";
 import { useShop, api, get, rs } from "./state";
-import { Form, Field, Support } from "./customer";
+import { Form, Field } from "./forms";
+import { Support } from "./customer";
 import { useProducts } from "./Market";
 export function Dashboard({ section }: { section?: string } = {}) {
   const { user, notify } = useShop();

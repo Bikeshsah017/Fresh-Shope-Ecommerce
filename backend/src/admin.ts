@@ -6,7 +6,7 @@ import PDFDocument from "pdfkit";
 import { z } from "zod";
 import { auth, allow, fail } from "./auth.js";
 import { id, stockRows } from "./catalog.js";
-import { active, captured, gateway } from "./orders.js";
+import { active, captured, gateway, assertPaymentMode } from "./orders.js";
 import { reportingNpr } from "./nepal.js";
 import {
   Order,
@@ -714,6 +714,7 @@ administration.post("/orders/:id/reconcile", async (req, res) => {
     method: "RAZORPAY",
   });
   if (!o?.gatewayId) fail(409, "No provider order to reconcile.");
+  assertPaymentMode(o);
   const payments = await gateway(
     "orders/" + encodeURIComponent(o.gatewayId) + "/payments",
   );

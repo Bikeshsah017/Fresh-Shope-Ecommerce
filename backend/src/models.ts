@@ -184,6 +184,7 @@ export const Order = model(
     otpExpires: Date,
     attempts: Number,
     gatewayId: String,
+    paymentMode: { type: String, enum: ["test", "live"] },
     paymentId: String,
     reserveUntil: Date,
   },

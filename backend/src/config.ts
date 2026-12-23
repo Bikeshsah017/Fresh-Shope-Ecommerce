@@ -12,6 +12,7 @@ export const cfg = z
     JWT_ACCESS_SECRET: z.string().min(32),
     CLIENT_URL: z.string().url().default("http://localhost:5173"),
     CORS_ALLOWED_ORIGINS: z.string().optional(),
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
     TAX_BPS: z.coerce.number().int().min(0).max(10000).default(0),
   })
   .parse(process.env);

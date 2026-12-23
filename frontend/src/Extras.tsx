@@ -2,7 +2,7 @@ import { BannerEditor } from "./BannerEditor";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, err, get, rs, useShop } from "./state";
-import { Form, Field } from "./customer";
+import { Form, Field } from "./forms";
 export function Activity() {
   const { data: payments } = useQuery({
     queryKey: ["payments"],
