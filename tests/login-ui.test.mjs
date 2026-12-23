@@ -54,16 +54,22 @@ async function mockPage(role, { basketFailure = false, verified = true } = {}) {
 }
 async function signIn(page, session, entry) {
   await page.goto(base + entry);
+  await page.waitForURL(url => url.pathname === "/login");
+  await page.getByRole("heading", {name: "Welcome back"}).waitFor();
   await page.getByLabel("Email address").fill(session.user.email);
   await page.getByLabel("Password", { exact: true }).fill("mock-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 for (const [role, entry, destination] of [
+  ["customer", "/login", "/"],
   ["customer", "/admin", "/"],
   ["customer", "/checkout", "/checkout"],
   ["admin", "/login", "/admin"],
   ["admin", "/checkout", "/admin"],
   ["warehouse", "/login", "/dashboard"],
+  ["dispatch", "/login", "/dashboard"],
+  ["delivery", "/login", "/dashboard"],
+  ["support", "/login", "/dashboard"],
 ]) {
   test(role + " from " + entry + " signs in at " + destination, async () => {
     const { context, page, session } = await mockPage(role);

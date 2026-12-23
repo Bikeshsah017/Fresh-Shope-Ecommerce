@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import argon2 from "argon2";
-import { randomBytes } from "node:crypto";
+import { devAccounts } from "./devAccounts.js";
 import fs from "node:fs/promises";
 import { cfg, prod } from "./config.js";
 import {
@@ -14,6 +14,7 @@ import {
   Review,
 } from "./models.js";
 if (prod) throw Error("Development seed requires a development database.");
+const accounts = devAccounts(process.env);
 import { migrateMarket } from "./nepal.js";
 await mongoose.connect(cfg.MONGODB_URI);
 await migrateMarket();
@@ -225,10 +226,14 @@ await Coupon.updateOne(
   { $setOnInsert: { percent: 10, minimum: 48000 } },
   { upsert: true },
 );
-for (const role of ["admin", "warehouse", "support", "delivery", "customer"]) {
-  const email = role + "@fresh.example";
-  if (await User.exists({ email })) continue;
-  const password = randomBytes(18).toString("base64url");
+for (const { role, email, password } of accounts) {
+  const existing = await User.findOne({ email }).select("+hash");
+  if (existing) {
+    if (existing.role !== role) throw Error("Development email belongs to a different role: " + email);
+    if (process.env["DEV_" + role.toUpperCase() + "_PASSWORD"] && !(await argon2.verify(existing.hash, password)))
+      console.warn("Existing password preserved for " + email + "; environment credentials only apply on first seed.");
+    continue;
+  }
   await User.create({
     name: "Market " + role,
     email,
@@ -242,7 +247,7 @@ for (const role of ["admin", "warehouse", "support", "delivery", "customer"]) {
   });
 }
 if (cfg.NODE_ENV === "development") {
-  const u = await User.findOne({ email: "customer@fresh.example" }),
+  const u = await User.findOne({ email: accounts.find(a => a.role === "customer")!.email }),
     slot = await Slot.findOne().sort("start"),
     p = await Product.findOne({ slug: "gala-apples" });
   await mongoose.connection.transaction(async (session) => {

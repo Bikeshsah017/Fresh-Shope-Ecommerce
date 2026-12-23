@@ -32,6 +32,7 @@ const env = {
   RAZORPAY_WEBHOOK_SECRET: secret,
   RAZORPAY_KEY_ID: "rzp_test_fixture",
   RAZORPAY_KEY_SECRET: secret,
+  ...Object.fromEntries(["admin", "warehouse", "dispatch", "support", "delivery", "customer"].flatMap(role => [["DEV_" + role.toUpperCase() + "_EMAIL", role + "@fresh.example"], ["DEV_" + role.toUpperCase() + "_PASSWORD", randomBytes(24).toString("base64url")]])),
 };
 let dir, server, db, credentials;
 const auths = {};
@@ -808,4 +809,15 @@ test("trusted reverse proxy keeps distinct client rate limits", async () => {
   for (let i = 0; i < 40; i++) assert.equal((await request("POST", "/auth/login", null, {}, first)).status, 422);
   assert.equal((await request("POST", "/auth/login", null, {}, first)).status, 429);
   assert.equal((await request("POST", "/auth/login", null, {}, { "X-Forwarded-For": "192.0.2.11" })).status, 422);
+});
+
+test("one login endpoint authenticates all six configured development roles", async () => {
+  for (const role of ["admin", "warehouse", "dispatch", "support", "delivery", "customer"]) {
+    assert.equal(auths[role].user.role, role);
+    const prefix = "DEV_" + role.toUpperCase();
+    const credentials = { email: env[prefix + "_EMAIL"], password: env[prefix + "_PASSWORD"], role: "admin" };
+    const login = await ok("POST", "/auth/login", null, credentials);
+    assert.equal(login.user.role, role);
+    if (role !== "admin") assert.equal((await request("GET", "/admin/orders", login.access)).status, 403);
+  }
 });
