@@ -806,6 +806,8 @@ test("hosted provider scripts are allowed by the CSP; arbitrary scripts are not"
 
 test("trusted reverse proxy keeps distinct client rate limits", async () => {
   const first = { "X-Forwarded-For": "192.0.2.10" };
+  // Expired session refreshes are governed by a separate, broader limit.
+  for (let i = 0; i < 45; i++) assert.equal((await request("POST", "/auth/refresh", null, {}, first)).status, 401);
   for (let i = 0; i < 40; i++) assert.equal((await request("POST", "/auth/login", null, {}, first)).status, 422);
   assert.equal((await request("POST", "/auth/login", null, {}, first)).status, 429);
   assert.equal((await request("POST", "/auth/login", null, {}, { "X-Forwarded-For": "192.0.2.11" })).status, 422);

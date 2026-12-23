@@ -122,13 +122,11 @@ async function mailToken(u: any, kind: string) {
 const email = z.string().email().max(254).trim().toLowerCase();
 const password = z.string().min(10).max(128);
 export const accounts = Router();
+// Session refreshes and logout should not exhaust the password-attempt budget.
+accounts.use(rateLimit({ windowMs: 60000, limit: 120, standardHeaders: true, legacyHeaders: false }));
 accounts.use(
-  rateLimit({
-    windowMs: 60000,
-    limit: 40,
-    standardHeaders: true,
-    legacyHeaders: false,
-  }),
+  ["/login", "/google", "/register", "/forgot", "/reset", "/verify", "/resend-verification"],
+  rateLimit({ windowMs: 60000, limit: 40, standardHeaders: true, legacyHeaders: false }),
 );
 accounts.post("/google", async (req, res) => {
   const audience = process.env.GOOGLE_CLIENT_ID;
