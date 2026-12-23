@@ -20,9 +20,14 @@ api.interceptors.request.use((c) => {
   if (access) c.headers.Authorization = "Bearer " + access;
   return c;
 });
+// Coordinate refresh-cookie rotation across tabs without accepting replayed tokens.
+const rotateSession = () => api.post("/auth/refresh");
 export const refresh = () =>
-  (refreshing ??= api
-    .post("/auth/refresh")
+  (refreshing ??= (
+    navigator.locks
+      ? navigator.locks.request("fresh-session-refresh", rotateSession)
+      : rotateSession()
+  )
     .then((r) => {
       access = r.data.data.access;
       return r.data.data;
@@ -51,7 +56,9 @@ export const get = async (path: string) => (await api.get(path)).data.data;
 export const err = (e: any) =>
   e.response?.data?.error || e.message || "Request failed.";
 export const rs = (v: number, currency = "NPR") =>
-  (currency === "NPR" ? "रु" : currency) + " " + (v / 100).toLocaleString("en-NP", { maximumFractionDigits: 2 });
+  (currency === "NPR" ? "रु" : currency) +
+  " " +
+  (v / 100).toLocaleString("en-NP", { maximumFractionDigits: 2 });
 type Cart = { lines: Line[]; saved: string[] };
 const empty = (): Cart => ({ lines: [], saved: [] });
 const guest = () => {
@@ -71,7 +78,7 @@ type State = {
   socket: Socket | null;
   ready: boolean;
   cart: Cart;
-  change: (c: Cart) => Promise<void>;
+  change: (c: Cart) => Promise<boolean>;
   update: (id: string, delta: number) => Promise<void>;
   save: (id: string) => Promise<void>;
   login: (v: any) => Promise<void>;
@@ -90,6 +97,7 @@ export function Provider({ children }: { children: ReactNode }) {
     [message, M] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     current = useRef(cart),
+    basketReady = useRef(false),
     queue = useRef(Promise.resolve());
   function notify(s: string) {
     M(s);
@@ -100,8 +108,7 @@ export function Provider({ children }: { children: ReactNode }) {
     current.current = c;
     C(c);
   }
-  async function login(v: any) {
-    access = v.access;
+  async function loadBasket() {
     const g = guest();
     let b;
     if (g.lines.length || g.saved.length) {
@@ -109,6 +116,18 @@ export function Provider({ children }: { children: ReactNode }) {
       localStorage.removeItem("fresh-guest");
     } else b = await get("/basket");
     put(b);
+    basketReady.current = true;
+  }
+  async function login(v: any) {
+    access = v.access;
+    basketReady.current = false;
+    try {
+      await loadBasket();
+    } catch {
+      // Do not overwrite a server basket with stale guest state.
+      put(empty());
+      notify("Signed in. Basket is temporarily unavailable; reload to retry.");
+    }
     U(v.user);
   }
   useEffect(() => {
@@ -144,6 +163,15 @@ export function Provider({ children }: { children: ReactNode }) {
     };
   }, [user]);
   async function change(c: Cart) {
+    if (user && !basketReady.current) {
+      try {
+        await loadBasket();
+        notify("Basket restored. Please retry your action.");
+      } catch {
+        notify("Basket is temporarily unavailable.");
+      }
+      return false;
+    }
     put(c);
     if (user) {
       const task = queue.current.then(async () => {
@@ -153,15 +181,20 @@ export function Provider({ children }: { children: ReactNode }) {
       try {
         await task;
       } catch (e) {
-        put(await get("/basket"));
+        try {
+          put(await get("/basket"));
+        } catch {
+          basketReady.current = false;
+        }
         notify(err(e));
-        throw e;
+        return false;
       }
     } else
       localStorage.setItem(
         "fresh-guest",
         JSON.stringify({ ...c, key: guest().key }),
       );
+    return true;
   }
   async function update(id: string, delta: number) {
     const c = current.current;
@@ -169,14 +202,14 @@ export function Provider({ children }: { children: ReactNode }) {
       0,
       Math.min(99, (c.lines.find((l) => l.product === id)?.qty || 0) + delta),
     );
-    await change({
+    const changed = await change({
       ...c,
       lines: [
         ...c.lines.filter((l) => l.product !== id),
         ...(qty ? [{ product: id, qty }] : []),
       ],
     });
-    if (delta > 0) notify("Added to your basket");
+    if (changed && delta > 0) notify("Added to your basket");
   }
   async function save(id: string) {
     const c = current.current;
@@ -191,8 +224,9 @@ export function Provider({ children }: { children: ReactNode }) {
     await queue.current;
     await api.post("/auth/logout");
     access = "";
+    basketReady.current = false;
     U(null);
-    put(empty());
+    put(guest());
   }
   return (
     <Context.Provider
@@ -208,7 +242,7 @@ export function Provider({ children }: { children: ReactNode }) {
         logout,
         notify,
         message,
-        sync: async () => put(await get("/basket")),
+        sync: loadBasket,
       }}
     >
       {children}

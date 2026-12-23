@@ -9,6 +9,7 @@ Open `/api/docs` or retrieve `/api/v1/openapi.json` for the route inventory. Swa
 | POST /auth/register, /auth/login | Register with name, email and password, or sign in with email and password |
 | POST /auth/refresh, /auth/logout | Rotate or revoke the refresh-cookie session |
 | POST /auth/forgot, /auth/reset, /auth/verify | Issue or consume a one-use recovery/verification link |
+| POST /auth/resend-verification | Send another verification link for the signed-in account |
 | GET /products | Filter q, category, featured, organic, min, max, sort, page and limit |
 | GET /products/:slug, /variants/:id | Product detail and related pack sizes |
 | POST /products, PATCH or DELETE /products/:id | Administrator creates, edits or archives a SKU |

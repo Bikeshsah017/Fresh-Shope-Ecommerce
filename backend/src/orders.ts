@@ -216,6 +216,8 @@ export async function webhook(req: any, res: any) {
 export const sales = Router();
 sales.use(auth);
 sales.post("/orders", allow("customer"), async (req, res) => {
+  if (!res.locals.user.verified)
+    fail(403, "Verify your email address before placing an order.");
   const v = z
     .object({
       key: z.string().uuid(),

@@ -66,6 +66,18 @@ test("admin catalog CRUD, inventory adjustment and archival", async () => {
   await ok("DELETE", "/products/" + p._id, t);
   assert.equal((await request("GET", "/products/test-pears")).status, 404);
 });
+test("catalog supports filtered wishlist IDs including variants and paginated offers", async () => {
+  const all = await ok("GET", "/products?limit=200&variants=true");
+  const variant = all.find((p) => p.parent);
+  assert.ok(variant);
+  const match = await ok("GET", "/products?variants=true&ids=" + variant._id);
+  assert.equal(match.length, 1);
+  assert.equal(match[0]._id, variant._id);
+  const offered = await request("GET", "/products?offers=true&limit=2");
+  assert.equal(offered.status, 200);
+  assert.ok(offered.data.every((p) => p.original > p.price));
+  assert.ok(offered.body.meta.total >= offered.data.length);
+});
 test("ticket assignment, escalation and resolution restrict conversation membership", async () => {
   const customer = auths.customer.access,
     support = auths.support.access;
@@ -197,6 +209,12 @@ test("registration creates customers, rotates sessions, rejects reused refresh c
   assert.equal(r.status, 201);
   other = r.data;
   assert.equal(other.user.role, "customer");
+  assert.equal(other.user.verified, false);
+  assert.equal((await request("POST", "/orders", other.access, {})).status, 403);
+  await ok("POST", "/auth/resend-verification", other.access);
+  const link = await readFile(path.join(dir, ".local/mail", other.user.id + "-verify.txt"), "utf8");
+  await ok("POST", "/auth/verify", null, { token: new URL(link).hash.slice(1) });
+
   const headers = { Cookie: r.cookie, Origin: "http://localhost:5173" };
   assert.equal(
     (await request("POST", "/auth/refresh", null, {}, headers)).status,

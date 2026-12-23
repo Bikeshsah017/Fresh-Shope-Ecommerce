@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, err, useShop } from "./state";
-export function GoogleLogin() {
+import { loginDestination } from "./loginDestination";
+export function GoogleLogin({ from }: { from?: unknown }) {
   const ref = useRef<HTMLDivElement>(null),
     { login, notify } = useShop(),
     nav = useNavigate();
@@ -16,11 +17,11 @@ export function GoogleLogin() {
         client_id,
         callback: async (v: any) => {
           try {
-            await login(
-              (await api.post("/auth/google", { credential: v.credential }))
-                .data.data,
-            );
-            nav("/");
+            const session = (await api.post("/auth/google", {
+              credential: v.credential,
+            })).data.data;
+            await login(session);
+            nav(loginDestination(session.user.role, from), { replace: true });
           } catch (e) {
             notify(err(e));
           }

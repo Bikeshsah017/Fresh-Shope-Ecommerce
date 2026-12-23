@@ -117,6 +117,30 @@ async function login(p: Page, role: string) {
   await p.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(p).not.toHaveURL(/\/login$/);
 }
+test("one sign-in page routes customers and administrators by account role", async ({
+  page,
+}) => {
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Admin panel" })).toHaveCount(0);
+  const customer = await creds("customer");
+  await page.getByLabel("Email address").fill(customer.email);
+  await page.getByLabel("Password", { exact: true }).fill(customer.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("link", { name: "Admin panel" })).toHaveCount(0);
+  await page.goto("/admin");
+  await expect(page.getByRole("heading", { name: "Admin panel" })).toBeVisible();
+  await expect(page.getByText("Total orders", { exact: true })).toHaveCount(0);
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await login(page, "admin");
+  await expect(page).toHaveURL(/\/admin$/);
+  await page.goto("/login");
+  await expect(page).toHaveURL(/\/admin$/);
+});
 test("responsive storefront, search, guest basket merge and COD checkout", async ({
   page,
 }) => {

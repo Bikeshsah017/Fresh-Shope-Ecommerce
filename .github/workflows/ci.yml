@@ -11,6 +11,7 @@ jobs:
       - run: node scripts/setup.mjs
       - run: docker compose up -d --wait mongo redis
       - run: npm run lint && npm run typecheck && npm run build
+      - run: node --test tests/login-destination.test.ts
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e

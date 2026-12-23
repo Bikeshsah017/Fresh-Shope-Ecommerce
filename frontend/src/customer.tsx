@@ -2,12 +2,19 @@ import { AdminOrderOperations } from "./AdminOrderOperations";
 import { Replacements } from "./Fulfillment";
 import { Push } from "./Push";
 import { GoogleLogin } from "./GoogleLogin";
+import { loginDestination } from "./loginDestination";
 import { Button } from "./components/ui/button";
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Minus, ArrowRight, Trash2, Eye, EyeOff } from "lucide-react";
-import { api, get, err, rs, useShop } from "./state";
+import { api, get, err, rs, useShop, refresh } from "./state";
 import { useProducts } from "./Market";
 import { Empty, Photo } from "./ui";
 import { Room } from "./room";
@@ -87,8 +94,8 @@ export function Field({
 }
 export function AuthPage() {
   const loc = useLocation();
-  const mode = loc.pathname.slice(1),
-    { login, notify } = useShop(),
+  const mode = loc.pathname.replace(/^\/|\/$/g, "").toLowerCase(),
+    { login, notify, user, ready } = useShop(),
     nav = useNavigate();
   const titles: Record<string, string> = {
     login: "Welcome back",
@@ -97,6 +104,9 @@ export function AuthPage() {
     reset: "Choose a new password",
     verify: "Verify your email",
   };
+  if (mode === "login" && !ready) return <p>Loading account…</p>;
+  if (mode === "login" && user)
+    return <Navigate to={loginDestination(user.role, loc.state?.from)} replace />;
   return (
     <div className="panel narrow">
       <img
@@ -115,15 +125,17 @@ export function AuthPage() {
           });
           if (["login", "register"].includes(mode)) {
             await login(r.data.data);
-            nav(
-              loc.state?.from ||
-                (r.data.data.user.role === "admin"
-                  ? "/admin"
-                  : r.data.data.user.role === "customer"
-                    ? "/"
-                    : "/dashboard"),
-            );
+            if (mode === "register")
+              notify(r.data.data.verificationEmailSent
+                ? "Account created. Check your email to verify before checkout."
+                : "Account created. Email delivery failed; resend from My account.");
+            nav(loginDestination(r.data.data.user.role, loc.state?.from), {
+              replace: true,
+            });
           } else {
+            if (mode === "verify" && user) {
+              await refresh().then(login).catch(() => {});
+            }
             notify(r.data.data);
             nav("/login");
           }
@@ -137,10 +149,14 @@ export function AuthPage() {
           <PasswordField signingIn={mode === "login"} />
         )}
       </Form>
-      {mode === "login" && <GoogleLogin />}
+      {mode === "login" && <GoogleLogin from={loc.state?.from} />}
       <div className="links">
-        <Link to="/register">Create account</Link>
-        <Link to="/login">Sign in</Link>
+        <Link to="/register" state={loc.state}>
+          Create account
+        </Link>
+        <Link to="/login" state={loc.state}>
+          Sign in
+        </Link>
         <Link to="/forgot">Forgot password?</Link>
       </div>
     </div>
@@ -363,6 +379,7 @@ export function Checkout() {
     stores.isSuccess &&
     !areas.includes(deliveryPostcode);
   const ready =
+    user?.verified &&
     addresses.isSuccess &&
     stores.isSuccess &&
     areas.includes(deliveryPostcode) &&
@@ -373,6 +390,11 @@ export function Checkout() {
   return (
     <>
       <h1>Checkout</h1>
+      {!user?.verified && (
+        <p className="error" role="alert">
+          Verify your email before placing an order. <Link to="/account">Open my account</Link>
+        </p>
+      )}
       <Form
         label="Place order"
         disabled={!ready}
@@ -1034,6 +1056,14 @@ export function Account() {
         <div className="panel">
           <h2>{user?.name}</h2>
           <p>{user?.email}</p>
+          {user?.role === "customer" && !user.verified && (
+            <>
+              <p>Verify your email before checkout.</p>
+              <Form label="Resend verification email" submit={async () => {
+                notify((await api.post("/auth/resend-verification")).data.data);
+              }} />
+            </>
+          )}
           <div className="links">
             {[
               "orders",

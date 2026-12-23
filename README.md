@@ -25,7 +25,7 @@ The setup script creates a random JWT signing secret in an ignored environment f
 
 ## Administration
 
-Open **http://127.0.0.1:5173/admin** with an administrator account. On a seeded development installation, find the generated login in the backend's private `.local/accounts.txt` file. Open **Orders** to search for an order, review items and contacts, assign a courier or download an invoice. Open **Live Deliveries** to inspect an active assignment. The order map shows the last accepted courier position and marks stale updates. **Settings** manages staff roles and shows integration availability. The API contracts are in [API documentation](docs/API_DOCUMENTATION.md), and hosting instructions are in the [deployment runbook](docs/DEPLOYMENT.md).
+Open **http://127.0.0.1:5173/login** with an administrator account; the shared sign-in page automatically opens the admin dashboard. On a seeded development installation, find the generated login in the backend's private `.local/accounts.txt` file. Open **Orders** to search for an order, review items and contacts, assign a courier or download an invoice. Open **Live Deliveries** to inspect an active assignment. The order map shows the last accepted courier position and marks stale updates. **Settings** manages staff roles and shows integration availability. The API contracts are in [API documentation](docs/API_DOCUMENTATION.md), and hosting instructions are in the [deployment runbook](docs/DEPLOYMENT.md).
 
 ## GPS addresses and live deliveries
 
@@ -59,9 +59,9 @@ Field acceptance still requires real courier phones over HTTPS, a real dispatch 
 
 ## Accounts and seed
 
-Register a customer through the storefront. Registration, recovery and verification links use SMTP when configured. Development writes unsent account links to `backend/.local/mail/`. Seeded accounts have verified email addresses.
+Register a customer through the storefront. Registration, recovery and verification links use SMTP when configured. Development writes unsent account links to `backend/.local/mail/`. Seeded accounts have verified email addresses. Customers must verify their address before checkout; resend the link from My account if delivery fails.
 
-The development seed writes a random password per new account to **`backend/.local/accounts.txt`**. Use the customer, admin, warehouse, delivery or support email with its corresponding password. Staff sign-in opens the operations dashboard. Account credentials are local files and must stay private. Re-running the seed preserves existing passwords, orders and stock adjustments. It adds missing catalog entries and upcoming slots. The development seed includes one clearly identified sample purchase and review. Test fixtures omit this purchase.
+The development seed writes a random password per new account to **`backend/.local/accounts.txt`**. Use the customer, admin, warehouse, delivery or support email with its corresponding password. All roles use the same sign-in page. Customers open the storefront (or their requested customer page), administrators open the admin panel, and other staff open the operations dashboard. Account credentials are local files and must stay private. Re-running the seed preserves existing passwords, orders and stock adjustments. It adds missing catalog entries and upcoming slots. The development seed includes one clearly identified sample purchase and review. Test fixtures omit this purchase.
 
 A sample checkout can use postcode **3060801** (Kathmandu ward 1) and coupon **FRESH10** for 10% off a basket of at least NPR 480. Delivery is NPR 46.40 below NPR 798.40 and free at or above NPR 798.40. Prices and totals are computed in paisa. Set `TAX_BPS` for a configurable tax in basis points.
 
@@ -124,6 +124,7 @@ npm run build
 npm test
 npx playwright install chromium
 npm run e2e
+node --test tests/login-destination.test.ts
 ```
 
 Run these commands with the local replica set available and the backend environment initialized. Browser tests use compiled frontend and backend output. On a machine with Chrome installed, set `PLAYWRIGHT_CHANNEL=chrome` to use it. The API suite creates a uniquely named temporary database and verifies concurrent purchases, idempotency, refresh replay rejection, resource access, delivery verification, notifications, payment signatures, socket membership, restart persistence and financial arithmetic. Playwright uses independent accounts, test media devices and a browser-provided location.

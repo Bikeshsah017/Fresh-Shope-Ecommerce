@@ -77,12 +77,13 @@ function Gate({
   admin?: boolean;
 }) {
   const { user, ready } = useShop();
+  const location = useLocation();
   if (!ready) return <p>Loading account…</p>;
   if (!user)
     return (
       <Navigate
         to="/login"
-        state={{ from: window.location.pathname }}
+        state={{ from: location.pathname + location.search + location.hash }}
         replace
       />
     );
@@ -292,10 +293,12 @@ function Frame() {
                 <Phone size={15} />
                 Contact us
               </NavLink>
-              <NavLink to="/admin">
-                <Shield size={15} />
-                Admin panel
-              </NavLink>
+              {user?.role === "admin" && (
+                <NavLink to="/admin">
+                  <Shield size={15} />
+                  Admin panel
+                </NavLink>
+              )}
             </nav>
           </header>
         </>

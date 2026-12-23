@@ -161,25 +161,37 @@ export function Shop({
   const page = Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1;
   const { cart } = useShop();
   const result = useQuery({
-    queryKey: ["browse", cat, q, sort, page, saved, offers],
-    queryFn: async () =>
-      (
-        await api.get("/products", {
-          params: {
-            category: cat || undefined,
-            q: q || undefined,
-            sort,
-            page: saved || offers ? 1 : page,
-            limit: saved || offers ? 100 : 16,
-          },
-        })
-      ).data,
+    queryKey: ["browse", cat, q, sort, page, saved, offers, saved ? cart.saved : null],
+    queryFn: async () => {
+      const filters = {
+        category: cat || undefined,
+        q: q || undefined,
+        sort,
+      };
+      if (!saved)
+        return (await api.get("/products", {
+          params: { ...filters, offers: offers ? "true" : undefined, page, limit: 16 },
+        })).data;
+      // Include variants, and fetch only the saved IDs in bounded batches.
+      const ids = [...new Set(cart.saved)];
+      const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) =>
+        ids.slice(i * 100, (i + 1) * 100),
+      );
+      const pages = await Promise.all(batches.map(async (batch) =>
+        (await api.get("/products", {
+          params: { ...filters, variants: "true", ids: batch.join(","), limit: 100 },
+        })).data.data as Product[],
+      ));
+      const products = pages.flat().sort((a, b) =>
+        sort === "price" ? a.price - b.price :
+        sort === "-price" ? b.price - a.price :
+        sort === "name" ? a.name.localeCompare(b.name) :
+        Number(b.featured) - Number(a.featured) || a.sku.localeCompare(b.sku),
+      );
+      return { data: products.slice((page - 1) * 16, page * 16), meta: { total: products.length } };
+    },
   });
-  const rows: Product[] = (result.data?.data || []).filter(
-    (p: Product) =>
-      (!saved || cart.saved.includes(p._id)) &&
-      (!offers || p.original > p.price),
-  );
+  const rows: Product[] = result.data?.data || [];
   const categories=useQuery<string[]>({queryKey:["catalog-categories"],queryFn:()=>get("/categories")});
   const change = (key: string, v: string) => {
     const n = new URLSearchParams(params);
@@ -241,7 +253,7 @@ export function Shop({
           title={saved ? "Your wishlist is empty" : "No matching products"}
         />
       )}{" "}
-      {!saved && !offers && result.data?.meta.total > 16 && (
+      {result.data?.meta.total > 16 && (
         <div className="pager">
           <button disabled={page === 1} onClick={() => change("page", String(page - 1))}>
             Previous

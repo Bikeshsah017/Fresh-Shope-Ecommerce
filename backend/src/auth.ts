@@ -70,6 +70,7 @@ async function issue(
   u: any,
   res: any,
   family = randomBytes(24).toString("hex"),
+  verificationEmailSent?: boolean,
 ) {
   if(!u || u.restricted)fail(403,"Account unavailable.");
   const raw = randomBytes(48).toString("base64url");
@@ -84,6 +85,7 @@ async function issue(
   res.json({
     data: {
       user: profile(u),
+      verificationEmailSent,
       access: jwt.sign({ sid: family }, cfg.JWT_ACCESS_SECRET, {
         subject: String(u._id),
         issuer: "fresh-shope",
@@ -168,9 +170,16 @@ accounts.post("/register", async (req, res) => {
     email: v.email,
     hash: await argon2.hash(v.password, { type: argon2.argon2id }),
   });
-  await mailToken(u, "verify");
+  // A temporary mail provider failure must not strand an already-created account.
+  let sent = true;
+  try {
+    await mailToken(u, "verify");
+  } catch {
+    sent = false;
+    console.error("Account verification email could not be delivered.");
+  }
   res.status(201);
-  await issue(u, res);
+  await issue(u, res, undefined, sent);
 });
 accounts.post("/login", async (req, res) => {
   const v = z.object({ email, password: z.string().max(128) }).parse(req.body);
@@ -197,8 +206,24 @@ accounts.post("/logout", async (req, res) => {
 });
 accounts.post("/forgot", async (req, res) => {
   const u = await User.findOne({ email: email.parse(req.body.email) });
-  if (u) await mailToken(u, "reset");
+  if (u) {
+    try {
+      await mailToken(u, "reset");
+    } catch {
+      console.error("Account recovery email could not be delivered.");
+    }
+  }
   res.json({ data: "If the account exists, a recovery link is on its way." });
+});
+accounts.post("/resend-verification", auth, async (_req, res) => {
+  const u = res.locals.user;
+  if (u.verified) return res.json({ data: "Email already verified." });
+  try {
+    await mailToken(u, "verify");
+  } catch {
+    fail(503, "Verification email is temporarily unavailable. Please retry later.");
+  }
+  res.json({ data: "Verification link sent." });
 });
 for (const kind of ["reset", "verify"])
   accounts.post("/" + kind, async (req, res) => {

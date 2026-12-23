@@ -102,6 +102,8 @@ catalog.get("/products", async (req, res) => {
   const q = z
     .object({
       variants: z.enum(["true"]).optional(),
+      offers: z.enum(["true"]).optional(),
+      ids: z.string().transform((v) => v.split(",")).pipe(z.array(id).min(1).max(100)).optional(),
       q: z.string().max(80).optional(),
       category: z.string().max(50).optional(),
       sort: z.enum(["name", "price", "-price", "featured"]).default("featured"),
@@ -117,6 +119,8 @@ catalog.get("/products", async (req, res) => {
     .parse(req.query);
   const filter: any = { active: true };
   if (!q.variants) filter.parent = null;
+  if (q.ids) filter._id = { $in: q.ids };
+  if (q.offers) filter.$expr = { $gt: ["$original", "$price"] };
   if (q.q)
     filter.name = {
       $regex: q.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
@@ -128,7 +132,8 @@ catalog.get("/products", async (req, res) => {
       { $group: { _id: "$product", avg: { $avg: "$rating" } } },
       { $match: { avg: { $gte: q.rating } } },
     ]);
-    filter._id = { $in: matches.map((x) => x._id) };
+    const matchingIds = new Set(matches.map((x) => String(x._id)));
+    filter._id = { $in: q.ids ? q.ids.filter((item) => matchingIds.has(item)) : matches.map((x) => x._id) };
   }
   if (q.category) filter.category = q.category;
   if (q.organic) filter.organic = true;
