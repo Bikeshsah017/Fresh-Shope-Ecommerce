@@ -24,13 +24,25 @@ export const lines = z
     (a) => new Set(a.map((x) => x.product)).size === a.length,
     "Duplicate product",
   );
-export const addressSchema = z.object({
-  label: z.string().min(1).max(60),
-  line: z.string().min(6).max(300),
-  postcode: z.string().regex(postcodePattern),
-  lat: z.number().min(-90).max(90).optional(),
-  lng: z.number().min(-180).max(180).optional(),
-});
+export const addressSchema = z
+  .object({
+    store: z.string().max(80).optional(),
+    city: z.string().trim().max(100).optional(),
+    landmark: z.string().trim().max(160).optional(),
+    label: z.string().min(1).max(60),
+    line: z.string().min(6).max(300),
+    postcode: z.string().regex(postcodePattern),
+    lat: z.number().min(-90).max(90).optional(),
+    lng: z.number().min(-180).max(180).optional(),
+  })
+  .refine((v) => (v.lat == null) === (v.lng == null), "Enter both coordinates.")
+  .transform((v) => ({
+    ...v,
+    location:
+      v.lat == null
+        ? undefined
+        : { type: "Point", coordinates: [v.lng, v.lat] },
+  }));
 export const catalog = Router();
 export const productSchema = z.object({
   name: z.string().min(2).max(100),
@@ -193,11 +205,11 @@ catalog.put("/banners/:id", allow("admin"), async (req, res) => {
     ),
   });
 });
-catalog.post("/products", allow("admin"), async (req, res) =>
-  res
-    .status(201)
-    .json({ data: await Product.create(productSchema.parse(req.body)) }),
-);
+catalog.post("/products", allow("admin"), async (req,res)=>{
+ const v=productSchema.extend({parent:id.optional()}).parse(req.body);
+ if(v.parent && !await Product.exists({_id:v.parent,parent:null,active:true})) fail(422,"Select an active base product.");
+ res.status(201).json({data:await Product.create(v)});
+});
 catalog.patch("/products/:id", allow("admin"), async (req, res) =>
   res.json({
     data:
@@ -217,6 +229,7 @@ catalog.post("/inventory", allow("warehouse", "admin"), async (req, res) => {
     .object({
       product: id,
       code: z.string().min(1).max(60),
+      store:z.string().min(1).max(80).default("market"),
       delta: z.number().int().min(-10000).max(10000),
       expires: z.coerce.date(),
     })
@@ -224,7 +237,8 @@ catalog.post("/inventory", allow("warehouse", "admin"), async (req, res) => {
   if (!(await Product.exists({ _id: v.product })))
     fail(404, "Product missing.");
   await mongoose.connection.transaction(async (session) => {
-    const filter: any = { product: v.product, code: v.code, store: "market" };
+    if(!(await Store.exists({code:v.store}).session(session))) fail(404,"Store unavailable.");
+    const filter: any = { product: v.product, code: v.code, store: v.store };
     if (v.delta < 0) filter.qty = { $gte: -v.delta };
     const batch = await Batch.findOneAndUpdate(
       filter,

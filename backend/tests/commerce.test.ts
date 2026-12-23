@@ -132,7 +132,7 @@ async function start() {
     env,
     stdio: ["ignore", "ignore", "inherit"],
   });
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 300; i++) {
     try {
       if ((await fetch(base + "/ready")).ok) return;
     } catch {}
@@ -234,6 +234,7 @@ test("checkout validates coupon, commits one stock reservation and survives conc
     method: "COD",
     key: randomUUID(),
     coupon: "INVALID",
+    phone: "9800000000",
   };
   assert.equal((await request("POST", "/orders", t, input)).status, 422);
   assert.equal((await ok("GET", "/addresses", t)).length, 0);
@@ -315,6 +316,50 @@ test("warehouse packs; assigned delivery partner picks up; tracking denies unrel
     status: "PARTNER_ASSIGNED",
     partner: auths.delivery.user.id,
   });
+  const second = await ok(
+    "POST",
+    "/admin/delivery-partners",
+    auths.admin.access,
+    {
+      name: "Test Courier",
+      email: "second-courier@fresh.example",
+      password: randomBytes(20).toString("hex"),
+    },
+  );
+  await ok("PATCH", "/admin/people/" + second.id, auths.admin.access, {
+    online: true,
+  });
+  const staffId = auths.support.user.id;
+  await ok("PATCH", "/staff/" + staffId, auths.admin.access, {
+    role: "dispatch",
+  });
+  assert.equal(
+    (await request("GET", "/admin/orders", auths.support.access)).status,
+    403,
+  );
+  await ok("POST", route, auths.support.access, {
+    status: "PARTNER_ASSIGNED",
+    partner: second.id,
+    expectedPartner: auths.delivery.user.id,
+  });
+  assert.equal(
+    (
+      await request("POST", route, auths.admin.access, {
+        status: "PARTNER_ASSIGNED",
+        partner: auths.delivery.user.id,
+        expectedPartner: null,
+      })
+    ).status,
+    409,
+  );
+  await ok("POST", route, auths.admin.access, {
+    status: "PARTNER_ASSIGNED",
+    partner: auths.delivery.user.id,
+    expectedPartner: second.id,
+  });
+  await ok("PATCH", "/staff/" + staffId, auths.admin.access, {
+    role: "support",
+  });
   await ok("POST", route, auths.delivery.access, { status: "PICKED_UP" });
   await ok("POST", route, auths.delivery.access, {
     status: "OUT_FOR_DELIVERY",
@@ -372,9 +417,53 @@ test("separate accounts exchange persistent messages, location and authorized ca
     simulated: true,
   };
   assert.equal((await emit(outsider, "tracking:update", location)).ok, false);
+  assert.equal(
+    (await emit(outsider, "tracking:subscribe", { deliveryId: order._id })).ok,
+    false,
+  );
+  assert.equal(
+    (await emit(c, "tracking:subscribe", { deliveryId: order._id })).ok,
+    true,
+  );
+  const privateUpdate = new Promise((resolve) =>
+    c.once("delivery:location:received", resolve),
+  );
   const moved = new Promise((resolve) => c.once("tracking:point", resolve));
   assert.equal((await emit(d, "tracking:update", location)).ok, true);
   assert.deepEqual((await moved).point.coordinates, [85.324, 27.7172]);
+  assert.equal((await privateUpdate).order, order._id);
+  assert.equal((await emit(d, "tracking:update", location)).ok, true);
+  assert.equal(
+    await db
+      .collection("deliverylocationhistories")
+      .countDocuments({ order: new mongoose.Types.ObjectId(order._id) }),
+    1,
+  );
+  const delayed = await emit(d, "delivery:location:update", {
+    deliveryId: order._id,
+    latitude: 27.71,
+    longitude: 85.32,
+    accuracy: 8,
+    timestamp: location.at - 100,
+  });
+  assert.equal(delayed.ok, true);
+  assert.deepEqual(
+    (await ok("GET", "/tracking/" + order._id, auths.customer.access)).point
+      .coordinates,
+    [85.324, 27.7172],
+  );
+  const reconnected = await connect(auths.customer.access);
+  assert.equal(
+    (await emit(reconnected, "tracking:subscribe", { deliveryId: order._id }))
+      .ok,
+    true,
+  );
+  assert.equal(
+    (await emit(reconnected, "tracking:unsubscribe", { deliveryId: order._id }))
+      .ok,
+    true,
+  );
+  reconnected.disconnect();
   const call = await emit(d, "call:invite", { room, video: false });
   assert.ok(call.ok);
   assert.equal(
@@ -574,4 +663,83 @@ test("webhook rejects invalid signatures and deduplicates signed payment confirm
       204,
     );
   assert.equal(await db.collection("paymentevents").countDocuments(), 1);
+});
+test("admin reports, order search and contact disclosure respect role and audit boundaries", async () => {
+  const t = auths.admin.access;
+  assert.equal(
+    (await request("GET", "/admin/dashboard", auths.customer.access)).status,
+    403,
+  );
+  const dashboard = await ok("GET", "/admin/dashboard", t);
+  assert.equal(
+    dashboard.metrics.orders,
+    await db.collection("orders").countDocuments(),
+  );
+  const found = await ok("GET", "/admin/orders?page=1", t);
+  assert.ok(found.total > 0);
+  const id = found.rows[0]._id;
+  assert.equal((await ok("GET", "/admin/orders?q=" + id, t)).total, 1);
+  const detail = await ok("GET", "/admin/orders/" + id, t);
+  assert.ok(detail.products.length);
+  assert.ok(!detail.email || detail.email.includes("***"));
+  const snapshot = await ok("GET", "/admin/orders/" + order._id, t);
+  assert.ok(snapshot.phone.endsWith("000"));
+  assert.notEqual(snapshot.phone, "9800000000");
+  const revealed = await ok(
+    "POST",
+    "/admin/orders/" + order._id + "/contact",
+    t,
+    { reason: "Coordinate delivery" },
+  );
+  assert.equal(revealed.phone, "9800000000");
+  assert.equal(
+    (
+      await request(
+        "POST",
+        "/admin/orders/" + id + "/contact",
+        auths.warehouse.access,
+        { reason: "Delivery follow-up" },
+      )
+    ).status,
+    403,
+  );
+  await ok("POST", "/admin/orders/" + id + "/contact", t, {
+    reason: "Delivery follow-up",
+  });
+  assert.ok(
+    await db
+      .collection("auditlogs")
+      .findOne({ target: id, action: /contact viewed/ }),
+  );
+  assert.match(
+    (await request("GET", "/admin/reports?format=csv", t)).body,
+    /order_id,date/,
+  );
+  assert.match(
+    (await request("GET", "/admin/reports?format=pdf", t)).body,
+    /^%PDF/,
+  );
+  assert.equal(
+    (await request("GET", "/admin/orders?from=2025-02-31", t)).status,
+    422,
+  );
+});
+test("serviceability selects the nearest store serving the confirmed postcode", async () => {
+  await db.collection("stores").insertOne({
+    code: "fixture-east",
+    name: "Fixture East",
+    postcodes: ["3060801"],
+    point: { type: "Point", coordinates: [85.35, 27.72] },
+  });
+  const store = await ok("POST", "/geo/service", auths.customer.access, {
+    postcode: "3060801",
+    point: { lat: 27.72, lng: 85.35001 },
+  });
+  assert.equal(store.code, "fixture-east");
+  assert.equal(
+    await ok("POST", "/geo/service", auths.customer.access, {
+      postcode: "99999",
+    }),
+    null,
+  );
 });

@@ -180,6 +180,7 @@ export function Shop({
       (!saved || cart.saved.includes(p._id)) &&
       (!offers || p.original > p.price),
   );
+  const categories=useQuery<string[]>({queryKey:["catalog-categories"],queryFn:()=>get("/categories")});
   const change = (key: string, v: string) => {
     const n = new URLSearchParams(params);
     if (v) n.set(key, v);
@@ -210,8 +211,8 @@ export function Shop({
           onChange={(e) => change("category", e.target.value)}
         >
           <option value="">All categories</option>
-          {departments.map((d) => (
-            <option key={d.name}>{d.name}</option>
+          {(categories.data||departments.map(d=>d.name)).map((name) => (
+            <option key={name}>{name}</option>
           ))}
         </select>
         <select

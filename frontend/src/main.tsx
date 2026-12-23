@@ -10,7 +10,11 @@ import {
   useNavigate,
   useLocation,
 } from "react-router-dom";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   MapPin,
   Phone,
@@ -38,6 +42,7 @@ import "./style.css";
 import { Provider, useShop, get } from "./state";
 import { Home, Shop, Detail } from "./Market";
 import type { Product } from "@fresh/contracts";
+import { LocationPicker } from "./LocationPicker";
 import { VoiceSearch } from "./VoiceSearch";
 import { Compared } from "./Compare";
 import { Activity } from "./Extras";
@@ -54,6 +59,7 @@ import {
   Addresses,
 } from "./customer";
 import { lazy, Suspense } from "react";
+const AdminConsole = lazy(() => import("./AdminConsole"));
 const Dashboard = lazy(() =>
   import("./staff").then((m) => ({ default: m.Dashboard })),
 );
@@ -80,13 +86,20 @@ function Gate({
         replace
       />
     );
-  if (admin && user.role !== "admin") return (
-    <section className="panel narrow">
-      <h1>Admin panel</h1>
-      <p>This account has the {user.role} role. Sign out from your account and sign in with a Fresh Shops administrator account to view all orders and courier locations.</p>
-      <Link className="primary" to="/account">Open my account</Link>
-    </section>
-  );
+  if (admin && user.role !== "admin")
+    return (
+      <section className="panel narrow">
+        <h1>Admin panel</h1>
+        <p>
+          This account has the {user.role} role. Sign out from your account and
+          sign in with a Fresh Shops administrator account to view all orders
+          and courier locations.
+        </p>
+        <Link className="primary" to="/account">
+          Open my account
+        </Link>
+      </section>
+    );
   if (staff && user.role === "customer")
     return <Navigate to="/unauthorized" replace />;
   return children;
@@ -106,6 +119,8 @@ function Frame() {
   const { user, cart, message } = useShop(),
     nav = useNavigate(),
     location = useLocation();
+  const adminView =
+    location.pathname.replace(/\/$/, "") === "/admin" && user?.role === "admin";
   const routeQuery = new URLSearchParams(location.search).get("q") || "";
   const [q, Q] = useState(routeQuery),
     [focused, F] = useState(false),
@@ -152,94 +167,140 @@ function Frame() {
   const n = cart.lines.reduce((a, l) => a + l.qty, 0);
   return (
     <>
-      <div className="announcement">
-        <Truck size={14} /> Free delivery on orders over रु 798.40 <span>·</span>{" "}
-        <b>Freshness Delivered to Your Doorstep.</b>
-      </div>
-      <header>
-        <div className="top wrap">
+      {adminView ? (
+        <div className="operations-bar">
           <Brand />
-          <button className="location" onClick={() => P(true)}>
-            <MapPin size={20} />
-            <span>
-              <small>Delivering to</small>
-              <b>{zone}</b>
-            </span>
-            <ChevronDown size={13} />
-          </button>
-          <form
-            className="search global"
-            role="search"
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget)) F(false);
-            }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              search(q);
-            }}
-          >
-            <button className="submit-search" type="submit" aria-label="Search products"><Search size={19} /></button>
-            <input
-              aria-label="Search groceries"
-              placeholder="Search fruits, vegetables, groceries…"
-              value={q}
-              onFocus={() => F(true)}
-              maxLength={80}
-              onChange={(e) => { Q(e.target.value); F(true); }}
-            />
-            <VoiceSearch onResult={search} />
-            {focused && term && !!suggestions.data?.length && (
-              <div className="suggest">
-                {suggestions.data.map((p) => (
-                    <Link key={p._id} to={"/product/" + p.slug} onClick={() => F(false)}>
-                      {p.image && <img src={p.image} alt="" />}
-                      <span>{p.name}<small>{p.category}</small></span>
-                      <ArrowRight size={13} />
-                    </Link>
-                  ))}
-              </div>
-            )}
-          </form>
-          <Link className="accountlink" to={user ? "/account" : "/login"}>
-            <UserRound size={19} />
-            {user ? user.name.split(" ")[0] : "Sign in"}
+          <span>Administration</span>
+          <Link to="/">
+            View storefront <ArrowRight size={15} />
           </Link>
-          <button className="cartbutton" onClick={() => D(true)}>
-            <ShoppingBasket size={18} />
-            <span>My basket</span>
-            <b>{n}</b>
+          <button aria-label="Switch color theme" onClick={() => K(!dark)}>
+            {dark ? <Sun size={17} /> : <Moon size={17} />}
           </button>
         </div>
-        <div className="navborder">
-          <nav className="wrap navbar">
-            <Link className="allcat" to="/shop">
-              <LayoutGrid size={16} />
-              All categories
-            </Link>
-            <NavLink end to="/">
-              Fresh Market
-            </NavLink>
-            <NavLink to="/shop">Shop all</NavLink>
-            <NavLink to="/offers">
-              <Tag size={15} />
-              Offers
-            </NavLink>
-            <Link to="/orders">My orders</Link>
-            {user && !["customer", "admin"].includes(user.role) && (
-              <Link to="/dashboard">Dashboard</Link>
-            )}
-            <Link className="wishlink" to="/wishlist">
-              <Heart size={16} /> Wishlist
-            </Link>
-          </nav>
-        </div>
-        <nav className="service-links wrap" aria-label="Store services">
-          <NavLink to="/track"><MapPin size={15} />Track order</NavLink>
-          <NavLink to="/contact"><Phone size={15} />Contact us</NavLink>
-          <NavLink to="/admin"><Shield size={15} />Admin panel</NavLink>
-        </nav>
-      </header>
-      <main className="wrap">
+      ) : (
+        <>
+          <div className="announcement">
+            <Truck size={14} /> Free delivery on orders over रु 798.40{" "}
+            <span>·</span> <b>Freshness Delivered to Your Doorstep.</b>
+          </div>
+          <header>
+            <div className="top wrap">
+              <Brand />
+              <button
+                className="location"
+                aria-label={
+                  "Delivering to " + zone + ". Choose delivery location"
+                }
+                onClick={() => P(true)}
+              >
+                <MapPin size={20} />
+                <span>
+                  <small>Delivering to</small>
+                  <b>{zone}</b>
+                </span>
+                <ChevronDown size={13} />
+              </button>
+              <form
+                className="search global"
+                role="search"
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) F(false);
+                }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  search(q);
+                }}
+              >
+                <button
+                  className="submit-search"
+                  type="submit"
+                  aria-label="Search products"
+                >
+                  <Search size={19} />
+                </button>
+                <input
+                  aria-label="Search groceries"
+                  placeholder="Search fruits, vegetables, groceries…"
+                  value={q}
+                  onFocus={() => F(true)}
+                  maxLength={80}
+                  onChange={(e) => {
+                    Q(e.target.value);
+                    F(true);
+                  }}
+                />
+                <VoiceSearch onResult={search} />
+                {focused && term && !!suggestions.data?.length && (
+                  <div className="suggest">
+                    {suggestions.data.map((p) => (
+                      <Link
+                        key={p._id}
+                        to={"/product/" + p.slug}
+                        onClick={() => F(false)}
+                      >
+                        {p.image && <img src={p.image} alt="" />}
+                        <span>
+                          {p.name}
+                          <small>{p.category}</small>
+                        </span>
+                        <ArrowRight size={13} />
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </form>
+              <Link className="accountlink" to={user ? "/account" : "/login"}>
+                <UserRound size={19} />
+                {user ? user.name.split(" ")[0] : "Sign in"}
+              </Link>
+              <button className="cartbutton" onClick={() => D(true)}>
+                <ShoppingBasket size={18} />
+                <span>My basket</span>
+                <b>{n}</b>
+              </button>
+            </div>
+            <div className="navborder">
+              <nav className="wrap navbar">
+                <Link className="allcat" to="/shop">
+                  <LayoutGrid size={16} />
+                  All categories
+                </Link>
+                <NavLink end to="/">
+                  Fresh Market
+                </NavLink>
+                <NavLink to="/shop">Shop all</NavLink>
+                <NavLink to="/offers">
+                  <Tag size={15} />
+                  Offers
+                </NavLink>
+                <Link to="/orders">My orders</Link>
+                {user && !["customer", "admin"].includes(user.role) && (
+                  <Link to="/dashboard">Dashboard</Link>
+                )}
+                <Link className="wishlink" to="/wishlist">
+                  <Heart size={16} /> Wishlist
+                </Link>
+              </nav>
+            </div>
+            <nav className="service-links wrap" aria-label="Store services">
+              <NavLink to="/track">
+                <MapPin size={15} />
+                Track order
+              </NavLink>
+              <NavLink to="/contact">
+                <Phone size={15} />
+                Contact us
+              </NavLink>
+              <NavLink to="/admin">
+                <Shield size={15} />
+                Admin panel
+              </NavLink>
+            </nav>
+          </header>
+        </>
+      )}
+      <main className={adminView ? "operations-wrap" : "wrap"}>
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/shop" element={<Shop />} />
@@ -264,12 +325,24 @@ function Frame() {
           }).map(([p, el]) => (
             <Route key={p} path={"/" + p} element={<Gate>{el}</Gate>} />
           ))}
-          <Route path="/track" element={<Gate><Orders tracking /></Gate>} />
-          <Route path="/admin" element={
-            <Gate admin>
-              <Suspense fallback={<p>Loading admin panel...</p>}><Dashboard /></Suspense>
-            </Gate>
-          } />
+          <Route
+            path="/track"
+            element={
+              <Gate>
+                <Orders tracking />
+              </Gate>
+            }
+          />
+          <Route
+            path="/admin"
+            element={
+              <Gate admin>
+                <Suspense fallback={<p>Loading admin panel...</p>}>
+                  <AdminConsole />
+                </Suspense>
+              </Gate>
+            }
+          />
           <Route
             path="/dashboard"
             element={
@@ -290,44 +363,56 @@ function Frame() {
           <Route path="*" element={<Empty title="Page not found" />} />
         </Routes>
       </main>
-      <footer>
-        <div className="wrap">
-          <div>
-            <Brand />
-            <p>Freshness Delivered to Your Doorstep.</p>
-          </div>
-          <div className="footlinks">
-            {["about", "faq", "contact", "privacy", "terms", "assistant"].map(
-              (p) => (
-                <Link to={"/" + p} key={p}>
-                  {p}
-                </Link>
-              ),
-            )}
-            <button onClick={() => K(!dark)} aria-label="Switch color theme">
-              {dark ? <Sun size={17} /> : <Moon size={17} />}
+      {!adminView && (
+        <>
+          <footer>
+            <div className="wrap">
+              <div>
+                <Brand />
+                <p>Freshness Delivered to Your Doorstep.</p>
+              </div>
+              <div className="footlinks">
+                {[
+                  "about",
+                  "faq",
+                  "contact",
+                  "privacy",
+                  "terms",
+                  "assistant",
+                ].map((p) => (
+                  <Link to={"/" + p} key={p}>
+                    {p}
+                  </Link>
+                ))}
+                <button
+                  onClick={() => K(!dark)}
+                  aria-label="Switch color theme"
+                >
+                  {dark ? <Sun size={17} /> : <Moon size={17} />}
+                </button>
+              </div>
+            </div>
+          </footer>
+          <div className="mobilebar">
+            <Link to="/">
+              <House />
+              Market
+            </Link>
+            <Link to="/shop">
+              <LayoutGrid />
+              Shop
+            </Link>
+            <Link to="/wishlist">
+              <Heart />
+              Wishlist
+            </Link>
+            <button onClick={() => D(true)}>
+              <ShoppingBasket />
+              Basket ({n})
             </button>
           </div>
-        </div>
-      </footer>
-      <div className="mobilebar">
-        <Link to="/">
-          <House />
-          Market
-        </Link>
-        <Link to="/shop">
-          <LayoutGrid />
-          Shop
-        </Link>
-        <Link to="/wishlist">
-          <Heart />
-          Wishlist
-        </Link>
-        <button onClick={() => D(true)}>
-          <ShoppingBasket />
-          Basket ({n})
-        </button>
-      </div>
+        </>
+      )}
       {message && (
         <div role="status" className="toast">
           <Leaf size={16} />
@@ -346,7 +431,7 @@ function Frame() {
             role="dialog"
             aria-modal="true"
             aria-label={drawer ? "Basket" : "Delivery location"}
-            className={drawer ? "drawer" : "modal"}
+            className={drawer ? "drawer" : "modal address-picker"}
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -363,28 +448,13 @@ function Frame() {
             {drawer ? (
               <BasketPage close={() => D(false)} />
             ) : (
-              <>
-                <h2>Delivery location</h2>
-                <p>Select your market delivery area.</p>
-                {[
-                  ["Kathmandu", "30608"],
-                  ["Lalitpur", "30802"],
-                  ["Bhaktapur", "30702"],
-                ].map(([name, zip]) => (
-                  <button
-                    className="listrow"
-                    key={zip}
-                    onClick={() => {
-                      Z(name);
-                      localStorage.setItem("fresh-zone-np", name);
-                      P(false);
-                    }}
-                  >
-                    <MapPin size={16} />
-                    {name} · {zip}
-                  </button>
-                ))}
-              </>
+              <LocationPicker
+                confirm={(name) => {
+                  Z(name);
+                  localStorage.setItem("fresh-zone-np", name);
+                  P(false);
+                }}
+              />
             )}
           </section>
         </div>
@@ -419,10 +489,16 @@ function Info({ page }: { page: string }) {
     <section className="panel narrow">
       <h1>{copy[page][0]}</h1>
       <p>{copy[page][1]}</p>
-      {page === "contact" && <dl className="contact-details">
-        <dt>Phone</dt><dd><a href="tel:+9779818178964">9818178964</a></dd>
-        <dt>Delivery area</dt><dd>Kathmandu, Lalitpur and Bhaktapur</dd>
-      </dl>}
+      {page === "contact" && (
+        <dl className="contact-details">
+          <dt>Phone</dt>
+          <dd>
+            <a href="tel:+9779818178964">9818178964</a>
+          </dd>
+          <dt>Delivery area</dt>
+          <dd>Kathmandu, Lalitpur and Bhaktapur</dd>
+        </dl>
+      )}
       <Link to="/support">Contact support →</Link>
     </section>
   );

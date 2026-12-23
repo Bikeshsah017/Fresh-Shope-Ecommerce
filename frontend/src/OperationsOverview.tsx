@@ -1,14 +1,19 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { get, err, rs } from "./state";
+import { api, get, err, rs, useShop } from "./state";
 
 type Delivery = {
   id: string;
   status: string;
   slot: string;
+  store: string;
+  partner: string;
+  eta?: string;
+  delayed?: boolean;
+  issue?: string;
   location: null | {
     point: { coordinates: [number, number] };
     at: string;
@@ -22,6 +27,21 @@ export function Fleet() {
     queryFn: () => get("/active-deliveries"),
     refetchInterval: 5000,
   });
+  const { user, notify } = useShop();
+  const [search, Q] = useState(""),
+    [status, S] = useState(""),
+    [store, C] = useState("");
+  const partners = useQuery({
+    queryKey: ["partners"],
+    queryFn: () => get("/partners"),
+    enabled: user?.role === "admin" || user?.role==="dispatch",
+  });
+  const filtered = (query.data || []).filter(
+    (d) =>
+      d.id.includes(search.trim().replace(/^#/, "")) &&
+      (!store || d.store === store) &&
+      (!status || d.status === status),
+  );
   const container = useRef<HTMLDivElement>(null),
     markers = useRef<L.LayerGroup | null>(null);
   useEffect(() => {
@@ -45,7 +65,7 @@ export function Fleet() {
     const layer = markers.current;
     if (!layer) return;
     layer.clearLayers();
-    for (const delivery of query.data || []) {
+    for (const delivery of filtered) {
       if (!delivery.location) continue;
       const [lng, lat] = delivery.location.point.coordinates;
       const stale = Date.now() - Date.parse(delivery.location.at) > 90000;
@@ -57,23 +77,106 @@ export function Fleet() {
         .addTo(layer)
         .bindTooltip("#" + delivery.id.slice(-6));
     }
-  }, [query.data, query.dataUpdatedAt]);
+  }, [query.data, query.dataUpdatedAt, search, status, store]);
   return (
     <>
+      <p>
+        {query.data?.length || 0} active deliveries
+        {partners.data && " · " + partners.data.length + " partners online"}
+      </p>
+      <div className="filters">
+        <label>
+          Order search
+          <input value={search} onChange={(e) => Q(e.target.value)} />
+        </label>
+        <label>
+          Status
+          <select value={status} onChange={(e) => S(e.target.value)}>
+            <option value="">All statuses</option>
+            {["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Store
+          <select value={store} onChange={(e) => C(e.target.value)}>
+            <option value="">All stores</option>
+            {[...new Set(query.data?.map((x) => x.store))].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        </label>
+      </div>
       <div ref={container} className="map" aria-label="Active delivery map" />
       {query.error && <p role="alert">{err(query.error)}</p>}
       {query.data?.length === 0 && <p>No active deliveries.</p>}
-      {query.data?.map((d) => (
-        <Link className="listrow" key={d.id} to={"/orders/" + d.id}>
-          <b>#{d.id.slice(-6)}</b>
-          <span>{d.status.replaceAll("_", " ")}</span>
-          <small>
-            {d.location
-              ? (d.location.simulated ? "Simulated · " : "GPS · ") +
-                new Date(d.location.at).toLocaleTimeString()
-              : "Awaiting location"}
-          </small>
-        </Link>
+      {filtered.map((d) => (
+        <div key={d.id}>
+          <Link className="listrow" key={d.id} to={"/orders/" + d.id}>
+            <b>#{d.id.slice(-6)}</b>
+            <span>{d.status.replaceAll("_", " ")}</span>
+            <small>
+              {d.delayed && "Delayed · "}
+              {d.eta &&
+                "Estimated " + new Date(d.eta).toLocaleTimeString() + " · "}
+              {d.location &&
+                Date.now() - Date.parse(d.location.at) > 90000 &&
+                "Stale · "}
+              {d.location
+                ? (d.location.simulated ? "Simulated · " : "GPS · ") +
+                  new Date(d.location.at).toLocaleTimeString()
+                : "Awaiting location"}
+            </small>
+          </Link>
+          {(user?.role === "admin" || user?.role==="dispatch") && (
+            <details>
+              <summary>Manage delivery</summary>
+              {d.status === "PARTNER_ASSIGNED" && (
+                <select
+                  aria-label="Reassign courier"
+                  value={d.partner}
+                  onChange={async (e) => {
+                    try {
+                      await api.post("/orders/" + d.id + "/status", {
+                        status: "PARTNER_ASSIGNED",
+                        partner: e.target.value, expectedPartner:d.partner,
+                      });
+                      await query.refetch();
+                    } catch (error) {
+                      notify(err(error));
+                    }
+                  }}
+                >
+                  {partners.data?.map((p: any) => (
+                    <option key={p._id} value={p._id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const issue = new FormData(e.currentTarget).get("issue");
+                  try {
+                    await api.put("/delivery-issues/" + d.id, { issue });
+                    await query.refetch();
+                    notify("Delivery issue saved");
+                  } catch (error) {
+                    notify(err(error));
+                  }
+                }}
+              >
+                <label>
+                  Delivery issue
+                  <input name="issue" defaultValue={d.issue} maxLength={400} />
+                </label>
+                <button>Save issue</button>
+              </form>
+            </details>
+          )}
+        </div>
       ))}
     </>
   );

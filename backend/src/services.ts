@@ -59,7 +59,7 @@ services.get(
     });
     if (
       !order ||
-      (!["warehouse", "admin"].includes(u.role) &&
+      (!["warehouse", "admin","dispatch"].includes(u.role) &&
         ![String(order.user), String(order.partner)].includes(String(u._id)))
     )
       fail(403, "Route unavailable.");
@@ -73,7 +73,10 @@ services.get(
     }
     const sample = await Location.findOne({ order: order._id });
     const store = await Store.findOne({ code: "market" });
-    const start = sample?.point.coordinates || store.point.coordinates;
+    const start =
+      sample?.point.coordinates ||
+      order.pickupLocation?.coordinates ||
+      store.point.coordinates;
     const path =
       process.env.ROUTING_API_URL.replace(/\/$/, "") +
       "/route/v1/driving/" +
@@ -82,12 +85,77 @@ services.get(
       order.address.lng +
       "," +
       order.address.lat +
-      "?overview=full&geometries=geojson";
-    const r = await fetch(path, { signal: AbortSignal.timeout(6000) });
+      "?overview=full&steps=true&geometries=geojson";
+    const r = await fetch(path, {
+      signal: AbortSignal.timeout(6000),
+      headers: process.env.ROUTING_TOKEN
+        ? { Authorization: "Bearer " + process.env.ROUTING_TOKEN }
+        : {},
+    });
     const v: any = await r.json();
     if (!r.ok || v.code !== "Ok") fail(503, "Road routing unavailable.");
-    const { distance, duration, geometry } = v.routes[0];
-    res.json({ data: { distance, duration, geometry } });
+    const route = v.routes?.[0];
+    if (
+      !route ||
+      !Number.isFinite(route.duration) ||
+      !Number.isFinite(route.distance) ||
+      !Array.isArray(route.geometry?.coordinates) ||
+      route.geometry.coordinates.length < 2 ||
+      !route.geometry.coordinates.every(
+        (p: unknown) =>
+          Array.isArray(p) &&
+          p.length === 2 &&
+          Number.isFinite(p[0]) &&
+          Number.isFinite(p[1]) &&
+          Math.abs(p[0]) <= 180 &&
+          Math.abs(p[1]) <= 90,
+      )
+    )
+      fail(503, "Road routing unavailable.");
+    const { distance, duration, geometry } = route;
+    const arrival = new Date(Date.now() + duration * 1000);
+    const updated = await Order.updateOne(
+      { _id: order._id, partner: order.partner, status: { $in: active } },
+      { $set: { distanceRemaining: distance, estimatedArrival: arrival } },
+    );
+    if (!updated.matchedCount) fail(409, "Delivery changed.");
+    const toRad = (n: number) => (n * Math.PI) / 180;
+    const [lon, lat] = start;
+    const hav =
+      Math.sin(toRad(order.address.lat - lat) / 2) ** 2 +
+      Math.cos(toRad(lat)) *
+        Math.cos(toRad(order.address.lat)) *
+        Math.sin(toRad(order.address.lng - lon) / 2) ** 2;
+    const directMeters = 12742000 * Math.asin(Math.sqrt(Math.min(1, hav)));
+    const radius = Number(process.env.ARRIVAL_RADIUS_METERS || 75);
+    const data = {
+      distance,
+      duration,
+      geometry,
+      arrival,
+      nearDestination:
+        !!sample &&
+        Date.now() - sample.at.getTime() < 90000 &&
+        directMeters + sample.accuracy <= radius,
+      steps: (route.legs?.[0]?.steps || []).map((s: any) =>
+        [s.maneuver?.type, s.maneuver?.modifier, s.name]
+          .filter(Boolean)
+          .join(" "),
+      ),
+    };
+    const channel = req.app
+      .get("deliverySocket")
+      ?.to("delivery:" + order._id + ":" + order.partner);
+    channel?.emit("delivery:route:update", {
+      deliveryId: String(order._id),
+      ...data,
+    });
+    channel?.emit("delivery:eta:update", {
+      deliveryId: String(order._id),
+      arrival,
+      distance,
+    });
+    res.json({ data });
   },
 );
 services.get("/payments", async (_req, res) =>
@@ -177,7 +245,13 @@ services.get("/reports/orders.csv", allow("admin"), async (_req, res) => {
       [
         "id,status,total_paise,created_at,currency",
         ...rows.map((r) =>
-          [r._id, r.status, r.total, r.createdAt.toISOString(), r.currency || "INR"].join(","),
+          [
+            r._id,
+            r.status,
+            r.total,
+            r.createdAt.toISOString(),
+            r.currency || "INR",
+          ].join(","),
         ),
       ].join("\r\n"),
     );
@@ -259,7 +333,7 @@ services.post(
   },
 );
 export async function background(io: Server) {
-  if (!process.env.REDIS_URL) return { close: async () => {} };
+  if (!process.env.REDIS_URL) return { redis: null, close: async () => {} };
   const redis = new Redis(process.env.REDIS_URL, {
     maxRetriesPerRequest: null,
   });
@@ -338,12 +412,12 @@ export async function background(io: Server) {
           90,
         )
         .catch(() => {});
-    else if (e.documentKey)
-      void redis.del("geo:" + e.documentKey._id).catch(() => {});
+    // Latest entries expire after 90 seconds. Reads also require a matching active assignment and timestamp.
   });
   if (prod && !process.env.SMTP_HOST)
     console.warn("Transactional email unavailable");
   return {
+    redis,
     close: async () => {
       await Promise.all([
         watch.close(),

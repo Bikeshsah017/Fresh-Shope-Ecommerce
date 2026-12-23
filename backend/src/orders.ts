@@ -25,9 +25,11 @@ export const active = ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"];
 export function visible(u: any) {
   return u.role === "admin" || u.role === "warehouse"
     ? {}
-    : u.role === "delivery"
-      ? { partner: u._id }
-      : { user: u._id };
+    : u.role === "dispatch"
+      ? { status: { $in: ["PACKED", ...active] } }
+      : u.role === "delivery"
+        ? { partner: u._id }
+        : { user: u._id };
 }
 export const currency = (n: number, iso = "NPR") =>
   (iso === "NPR" ? "रु" : iso) + " " + (n / 100).toFixed(2);
@@ -59,6 +61,10 @@ async function change(
   session: ClientSession,
 ) {
   o.status = status;
+  if (active.includes(status) && !o.trackingStartedAt)
+    o.trackingStartedAt = new Date();
+  if (["DELIVERED", "DELIVERY_FAILED", "CANCELLED"].includes(status))
+    o.trackingCompletedAt = new Date();
   o.timeline.push({ status, at: new Date(), actor });
   await o.save({ session });
   await Notice.create(
@@ -143,6 +149,7 @@ export async function captured(pay: any, event: string) {
       fail(409, "Payment could not be matched.");
     if (!o.paid) {
       o.paid = true;
+      o.paidAt = new Date();
       o.paymentId = pay.id;
       await change(
         o,
@@ -170,6 +177,40 @@ export async function webhook(req: any, res: any) {
       e.payload.payment.entity,
       "capture-" + e.payload.payment.entity.id,
     );
+  if (e.event === "payment.failed") {
+    const p = e.payload?.payment?.entity;
+    if (
+      !p ||
+      typeof p.id !== "string" ||
+      !/^pay_[a-zA-Z0-9]+$/.test(p.id) ||
+      typeof p.order_id !== "string" ||
+      p.status !== "failed"
+    )
+      fail(422, "Invalid failed payment event.");
+    const o = await Order.findOne({
+      method: "RAZORPAY",
+      gatewayId: p.order_id,
+    });
+    if (!o || p.amount !== o.total || p.currency !== (o.currency || "INR"))
+      fail(409, "Payment could not be matched.");
+    const admins = await User.find({
+      role: "admin",
+      restricted: { $ne: true },
+    }).select("_id");
+    for (const recipient of [o.user, ...admins.map((u) => u._id)])
+      await Notice.updateOne(
+        { eventKey: "payment-failed:" + p.id + ":" + recipient },
+        {
+          $setOnInsert: {
+            user: recipient,
+            text:
+              "Payment attempt failed for order #" + String(o._id).slice(-8),
+            read: false,
+          },
+        },
+        { upsert: true },
+      );
+  }
   res.sendStatus(204);
 }
 export const sales = Router();
@@ -181,6 +222,11 @@ sales.post("/orders", allow("customer"), async (req, res) => {
       address: z.union([id, addressSchema]),
       slot: id,
       method: z.enum(["COD", "SIMULATED", "RAZORPAY"]),
+      phone: z
+        .string()
+        .trim()
+        .regex(/^[+\d ()-]{7,24}$/)
+        .optional(),
       coupon: z.string().max(30).default(""),
       notes: z.string().max(500).default(""),
       substitution: z
@@ -203,20 +249,23 @@ sales.post("/orders", allow("customer"), async (req, res) => {
         typeof v.address === "string"
           ? await Address.findOne({ _id: v.address, user }).session(session)
           : new Address({ ...v.address, user });
-      if (
-        !addr ||
-        !(await Store.exists({
-          code: "market",
+      const store =
+        addr &&
+        (await Store.findOne({
+          code:
+            addr.store ||
+            (await Slot.findById(v.slot).select("store").session(session))
+              ?.store ||
+            "market",
           postcodes: addr.postcode,
-        }).session(session))
-      )
-        fail(422, "Address is outside our delivery area.");
+        }).session(session));
+      if (!addr || !store) fail(422, "Address is outside our delivery area.");
       const b = await Basket.findOne({ user }).session(session);
       if (!b?.lines.length) fail(400, "Your basket is empty.");
       const slot = await Slot.findOneAndUpdate(
         {
           _id: v.slot,
-          store: "market",
+          store: store.code,
           start: { $gt: new Date() },
           capacity: { $gt: 0 },
         },
@@ -236,7 +285,7 @@ sales.post("/orders", allow("customer"), async (req, res) => {
         const allocations = [];
         for (const batch of await Batch.find({
           product: p._id,
-          store: "market",
+          store: store.code,
           expires: { $gt: slot.start },
           qty: { $gt: 0 },
         })
@@ -251,6 +300,9 @@ sales.post("/orders", allow("customer"), async (req, res) => {
         }
         if (needed) fail(409, "Insufficient stock for " + p.name);
         items.push({
+          original: p.original,
+          image: p.image,
+          sku: p.sku,
           category: p.category,
           product: p._id,
           name: p.name,
@@ -274,20 +326,28 @@ sales.post("/orders", allow("customer"), async (req, res) => {
         [
           {
             ...v,
+            contact: { email: res.locals.user.email, phone: v.phone },
             currency: "NPR",
             user,
             items,
             address: {
+              location: addr.location,
+              city: addr.city,
+              landmark: addr.landmark,
               label: addr.label,
               line: addr.line,
               postcode: addr.postcode,
               lat: addr.lat,
               lng: addr.lng,
             },
+            store: store.code,
+            pickupLocation: store.point,
+            slotEnd: new Date(slot.start.getTime() + 3 * 3600000),
             slotLabel: slot.label,
             ...totals(subtotal, coupon?.percent || 0, cfg.TAX_BPS),
             status,
             paid: v.method === "SIMULATED",
+            paidAt: v.method === "SIMULATED" ? new Date() : undefined,
             reserveUntil: new Date(Date.now() + 15 * 60000),
             timeline: [{ status, at: new Date(), actor: user }],
           },
@@ -325,9 +385,17 @@ sales.get("/orders/:id", async (req, res) => {
   if (!o) fail(404, "Order unavailable.");
   const result = o.toObject();
   delete result.otpSalt;
+  if (u.role === "customer" && active.includes(o.status) && o.partner)
+    result.partnerName = (await User.findById(o.partner).select("name"))?.name;
   if (u.role === "admin") {
-    const people = await User.find({ _id: { $in: [o.user, o.partner].filter(Boolean) } }).select("name").lean();
-    const names = new Map(people.map(person => [String(person._id), person.name]));
+    const people = await User.find({
+      _id: { $in: [o.user, o.partner].filter(Boolean) },
+    })
+      .select("name")
+      .lean();
+    const names = new Map(
+      people.map((person) => [String(person._id), person.name]),
+    );
     result.customerName = names.get(String(o.user));
     result.partnerName = names.get(String(o.partner));
   }
@@ -348,7 +416,7 @@ function otp(o: any) {
   ).padStart(6, "0");
 }
 sales.post("/orders/:id/status", async (req, res) => {
-  const { status, partner, code } = z
+  const { status, partner, code, expectedPartner } = z
     .object({
       status: z.enum([
         "PREPARING",
@@ -361,6 +429,7 @@ sales.post("/orders/:id/status", async (req, res) => {
         "DELIVERY_FAILED",
       ]),
       partner: id.optional(),
+      expectedPartner: id.nullable().optional(),
       code: z
         .string()
         .regex(/^\d{6}$/)
@@ -376,13 +445,22 @@ sales.post("/orders/:id/status", async (req, res) => {
       .select("+otpSalt +otpHash")
       .session(session);
     if (!o) fail(404, "Order unavailable.");
+    if (
+      status === "PARTNER_ASSIGNED" &&
+      expectedPartner !== undefined &&
+      (o.partner ? String(o.partner) : null) !== expectedPartner
+    )
+      fail(409, "Assignment changed. Refresh the order.");
     const staff = ["admin", "warehouse"].includes(u.role);
     const valid =
       (status === "PREPARING" && staff && o.status === "CONFIRMED") ||
       (status === "PACKED" && staff && o.status === "PREPARING") ||
       (status === "PARTNER_ASSIGNED" &&
-        u.role === "admin" &&
-        o.status === "PACKED") ||
+        ["admin", "dispatch"].includes(u.role) &&
+        (o.status === "PACKED" ||
+          (o.status === "PARTNER_ASSIGNED" &&
+            expectedPartner === String(o.partner) &&
+            String(o.partner) !== partner))) ||
       (status === "PICKED_UP" &&
         u.role === "delivery" &&
         o.status === "PARTNER_ASSIGNED") ||
@@ -406,6 +484,7 @@ sales.post("/orders/:id/status", async (req, res) => {
       ))
     )
       fail(409, "Awaiting a substitution decision.");
+    if (status === "PACKED") o.packer = u._id;
     if (status === "PARTNER_ASSIGNED") {
       if (
         !partner ||
@@ -416,6 +495,13 @@ sales.post("/orders/:id/status", async (req, res) => {
         }).session(session))
       )
         fail(409, "Partner unavailable.");
+      if (o.partner) {
+        await Location.deleteOne({ order: o._id }, { session });
+        o.estimatedArrival = undefined;
+        o.distanceRemaining = undefined;
+        o.lastLocationUpdate = undefined;
+      }
+      o.accepted = false;
       o.partner = partner;
       o.dispatcher = u._id;
       await Notice.create(
@@ -437,7 +523,10 @@ sales.post("/orders/:id/status", async (req, res) => {
         await o.save({ session });
         return true;
       }
-      if (o.method === "COD") o.paid = true;
+      if (o.method === "COD") {
+        o.paid = true;
+        o.paidAt = new Date();
+      }
     }
     if (status === "CANCELLED") await release(o, session);
     if (["DELIVERED", "DELIVERY_FAILED"].includes(status))
@@ -453,7 +542,7 @@ sales.post("/orders/:id/status", async (req, res) => {
   if (bad) fail(422, "Incorrect delivery code.");
   res.sendStatus(204);
 });
-sales.get("/partners", allow("admin"), async (_req, res) =>
+sales.get("/partners", allow("admin", "dispatch"), async (_req, res) =>
   res.json({
     data: await User.find({ role: "delivery", online: true }).select("name"),
   }),
@@ -526,7 +615,7 @@ sales.post("/orders/:id/verify-payment", async (req, res) => {
 sales.get("/orders/:id/invoice", async (req, res) => {
   const o = await Order.findOne({
     _id: id.parse(req.params.id),
-    user: res.locals.user._id,
+    ...(res.locals.user.role === "admin" ? {} : { user: res.locals.user._id }),
   });
   if (!o) fail(404, "Order unavailable.");
   res

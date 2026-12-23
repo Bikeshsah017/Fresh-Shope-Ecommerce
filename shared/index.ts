@@ -1,4 +1,5 @@
-export type Role = "customer" | "admin" | "warehouse" | "delivery" | "support";
+export type Role =
+  "customer" | "admin" | "warehouse" | "dispatch" | "delivery" | "support";
 export type Account = { id: string; name: string; email: string; role: Role };
 export type Product = {
   _id: string;
@@ -10,6 +11,8 @@ export type Product = {
   price: number;
   original: number;
   image: string;
+  parent?: string;
+  seasonal?: boolean;
   organic: boolean;
   featured: boolean;
   stock: number;

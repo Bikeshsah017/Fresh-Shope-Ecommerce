@@ -16,6 +16,7 @@ import {
   Basket,
   Ticket,
   Call,
+  Location,
   Message,
 } from "./models.js";
 const schema = mongoose.Schema;
@@ -120,6 +121,10 @@ manage.post("/orders/:id/assignment", allow("delivery"), async (req, res) => {
     }).session(session);
     if (!o) fail(409, "Assignment unavailable.");
     if (!accept) {
+      await Location.deleteOne({ order: o._id }, { session });
+      o.estimatedArrival = undefined;
+      o.distanceRemaining = undefined;
+      o.lastLocationUpdate = undefined;
       o.status = "PACKED";
       o.partner = undefined;
       o.timeline.push({
@@ -218,10 +223,7 @@ manage.put("/stores/:code", allow("admin"), async (req, res) => {
   const v = z
     .object({
       name: z.string().min(2).max(80),
-      postcodes: z
-        .array(z.string().regex(postcodePattern))
-        .min(1)
-        .max(100),
+      postcodes: z.array(z.string().regex(postcodePattern)).min(1).max(100),
     })
     .parse(req.body);
   res.json({

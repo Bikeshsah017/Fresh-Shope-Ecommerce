@@ -1,3 +1,6 @@
+import {adminEvents} from "./adminEvents.js";
+import { administration } from "./admin.js";
+import { geography } from "./geo.js";
 import { fulfillment } from "./fulfillment.js";
 import { attachments } from "./attachments.js";
 import { manage } from "./management.js";
@@ -28,9 +31,16 @@ app.use("/api", (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
-const tileOrigin = new URL(process.env.MAP_TILE_ORIGIN || "https://tile.openstreetmap.org").origin;
+const tileOrigin = new URL(
+  process.env.MAP_TILE_ORIGIN || "https://tile.openstreetmap.org",
+).origin;
 app.use(
-  helmet({ referrerPolicy: { policy: "strict-origin-when-cross-origin" }, contentSecurityPolicy: { directives: { imgSrc: ["'self'", "data:", tileOrigin] } } }),
+  helmet({
+    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+    contentSecurityPolicy: {
+      directives: { imgSrc: ["'self'", "data:", tileOrigin] },
+    },
+  }),
   cors({ origin: origins, credentials: true }),
   cookieParser(),
 );
@@ -61,8 +71,10 @@ app.use((req, res, next) => {
 app.get("/api/v1/openapi.json", (_req, res) => res.json(specification()));
 app.use("/api/docs", swagger.serve, swagger.setup(specification()));
 app.use("/api/v1/auth", accounts);
+app.use("/api/v1/admin",administration);
 app.use(
   "/api/v1",
+  geography,
   catalog,
   sales,
   ops,
@@ -108,8 +120,11 @@ app.use(
   },
 );
 const server = createServer(app);
-const { io, watch } = sockets(server);
+const { io, watch, orderWatch } = sockets(server);
+app.set("deliverySocket", io);
+const stopAdminEvents=adminEvents();
 const jobs = await background(io);
+app.set("deliveryCache", jobs.redis);
 const timer = setInterval(
   () =>
     expireOrders().catch(() => console.error("Reservation cleanup deferred")),
@@ -120,8 +135,10 @@ server.listen(cfg.PORT, () =>
 );
 async function stop() {
   clearInterval(timer);
+  await stopAdminEvents();
   await jobs.close();
   await watch.close();
+  await orderWatch.close();
   io.close();
   server.close();
   await mongoose.disconnect();

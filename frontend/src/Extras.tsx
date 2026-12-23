@@ -52,7 +52,7 @@ export function Activity() {
     </>
   );
 }
-export function AdminTools() {
+export function AdminTools({refundsOnly=false}:{refundsOnly?:boolean}={}) {
   const { notify } = useShop();
   const refunds = useQuery({
     queryKey: ["refunds"],
@@ -72,7 +72,7 @@ export function AdminTools() {
   });
   return (
     <>
-      <BannerEditor />
+      {!refundsOnly && <BannerEditor />}
       <h3>Returns & refunds</h3>
       {refunds.data?.length ? (
         refunds.data.map((r: any) => (
@@ -104,7 +104,7 @@ export function AdminTools() {
       ) : (
         <p>No refund requests.</p>
       )}
-      <h3>Coupon campaign</h3>
+      {!refundsOnly && <><h3>Coupon campaign</h3>
       <Form
         label="Create coupon"
         submit={async (v) => {
@@ -167,7 +167,7 @@ export function AdminTools() {
         <p key={r._id}>
           {r.action} · {new Date(r.createdAt).toLocaleString()}
         </p>
-      ))}
+      ))}</>}
     </>
   );
 }

@@ -37,6 +37,30 @@ Open `/api/docs` or retrieve `/api/v1/openapi.json` for the route inventory. Swa
 
 Send `Authorization: Bearer <access>` for protected requests. Set `X-Fresh-Request: 1` on browser mutations. Send cookies with credentialed requests and use a configured Origin. Registration and login return `data.access` and `data.user`. Passwords require at least ten characters at registration. Clients should coalesce simultaneous refresh requests.
 
+## Administration
+
+Sign in as an administrator and open `/admin`. The following routes share the `/api/v1/admin` prefix and require an authenticated admin session. Mutation requests use the application's `X-Fresh-Request` header. Paginated responses use `{data:{rows,total,page}}` with 20 records per page.
+
+| Route | Request and response |
+| --- | --- |
+| GET `/dashboard`, `/analytics` | Order metrics, sales and product aggregates, and latest orders. Optional `from` and `to` are inclusive Kathmandu dates in `YYYY-MM-DD` format. `interval` accepts day, week, month or year. Inventory, online partners and open refunds describe the current state. |
+| GET `/orders`, `/payments` | Search order ID or customer/courier name with `q`. Filter by `status`, `paid` (`paid` or `unpaid`), customer ID, partner ID, store code or dates. Use `page` and `sort` (`newest`, `oldest`, `highest`, `lowest`). |
+| GET `/orders/:id` | Masked order contacts, product snapshots, availability, store, timeline actors, verification and payment references. |
+| POST `/orders/:id/contact` | Submit a `reason` of 4–180 characters. Records an audit entry before returning available order-linked contacts. |
+| POST `/orders/:id/reconcile`, `/orders/:id/refund` | Verify a provider capture or request a full refund with a reason. Existing `/refunds/:id` handles approval and settlement. |
+| GET `/reports` | `format=csv` exports matching orders. `format=pdf` exports aggregate metrics and trends. Amounts labeled `total_minor` are in the order's original currency. |
+| GET `/people-options` | Search up to 40 customer or courier names using `role` and `q` for order filters. |
+| GET `/customers`, `/delivery-partners`, `/customers/:id` | Paginated directories accept `q` and `page`. Customer details include recent orders and support tickets. |
+| POST `/delivery-partners`, PATCH `/people/:id` | Create a courier with name, email, initial password and optional business phone. Update customer `restricted` or courier `online` with a Boolean. |
+| GET and PATCH `/categories` | Counts by category and audited rename with `{from,to}`. |
+| GET `/inventory` | Page through batches and view recent inventory adjustments. The existing `/inventory` mutation accepts a store code. |
+| GET `/notifications`, PATCH `/notifications/:id` | Paginated history with a total unread count. Set `read` on the signed-in admin's own notice. |
+| GET `/conversations` | Assigned dispatch, packing, customer service and ticket conversations with unread counts. |
+
+New order records can include a private contact snapshot, product SKU/image/original-price snapshots, packing staff ID and payment timestamp. User records can include a private courier business phone, a profile image and a restriction flag. The role enum adds `dispatch`. Existing records need no backfill. The order detail schema keeps contacts out of ordinary queries, and returns only masked values until the reasoned disclosure endpoint is called.
+
+Staff roles continue to use `/orders/:id/status`, `/orders/:id/auto-assign`, `/active-deliveries`, `/routing/:id` and `/tracking/:id`. The `dispatch` role can manage packed and active deliveries. Full administrative reports and contact disclosure require the `admin` role. Existing delivery records with no contact snapshot or payment timestamp display those fields as unavailable.
+
 ## Checkout example
 
 Persist the basket with `PUT /basket` and a body like `{"lines":[{"product":"<sku-id>","qty":2}]}`. Create or select an address and choose a slot from the API. Submit:

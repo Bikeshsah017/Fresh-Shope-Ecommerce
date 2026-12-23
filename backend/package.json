@@ -29,6 +29,7 @@
     "mongoose": "^8.14.0",
     "multer": "^2.5.0",
     "nodemailer": "^7.0.0",
+    "pdfkit": "^0.21.0",
     "socket.io": "^4.8.1",
     "swagger-ui-express": "^5.0.1",
     "zod": "^3.24.0"
@@ -41,6 +42,7 @@
     "@types/multer": "^2.3.0",
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^6.4.0",
+    "@types/pdfkit": "^0.17.7",
     "@types/swagger-ui-express": "^4.1.8",
     "tsx": "^4.19.0"
   }

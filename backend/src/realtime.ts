@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { Attachment } from "./attachments.js";
 import type { Server as Http } from "node:http";
 import { Server } from "socket.io";
@@ -8,7 +9,14 @@ import { origins, prod } from "./config.js";
 import { membership } from "./operations.js";
 import { id } from "./catalog.js";
 import { active } from "./orders.js";
-import { Call, Location, Message, Notice, Order } from "./models.js";
+import {
+  Call,
+  Location,
+  LocationHistory,
+  Message,
+  Notice,
+  Order,
+} from "./models.js";
 export function sockets(server: Http) {
   const io = new Server(server, {
     cors: { origin: origins, credentials: true },
@@ -101,12 +109,36 @@ export function sockets(server: Http) {
         for (const p of list.filter((p) => p !== uid))
           io.to("user:" + p).emit(name, { room, user: uid });
       });
-    event("tracking:update", async (raw, u) => {
+    function room(order: any) {
+      return "delivery:" + order._id + ":" + order.partner;
+    }
+    event("tracking:subscribe", async (raw, u) => {
+      const order = await Order.findOne({
+        _id: id.parse(raw.deliveryId),
+        status: { $in: active },
+      });
+      if (
+        !order ||
+        (!["admin", "warehouse","dispatch"].includes(u.role) &&
+          ![String(order.user), String(order.partner)].includes(uid))
+      )
+        fail(403, "Tracking unavailable.");
+      await s.join(room(order));
+      return true;
+    });
+    event("tracking:unsubscribe", async (raw) => {
+      const prefix = "delivery:" + id.parse(raw.deliveryId) + ":";
+      for (const r of s.rooms) if (r.startsWith(prefix)) await s.leave(r);
+      return true;
+    });
+    async function publish(raw: any, u: any) {
       const v = z
         .object({
           order: id,
           lat: z.number().min(-90).max(90),
           lng: z.number().min(-180).max(180),
+          heading: z.number().min(0).max(360).nullish(),
+          speed: z.number().min(0).max(300).nullish(),
           accuracy: z.number().min(0).max(5000),
           at: z.number().int(),
           simulated: z.boolean().default(false),
@@ -114,28 +146,80 @@ export function sockets(server: Http) {
         .parse(raw);
       if (Math.abs(Date.now() - v.at) > 120000 || (v.simulated && prod))
         fail(400, "Invalid location sample.");
-      const o = await Order.findOne({
-        _id: v.order,
-        partner: u._id,
-        status: { $in: active },
-      });
-      if (!o || u.role !== "delivery") fail(403, "Delivery unavailable.");
-      const l = await Location.findOneAndUpdate(
-        { order: o._id, $or: [{ at: { $lt: new Date(v.at) } }, { at: null }] },
-        {
-          $set: {
-            point: { type: "Point", coordinates: [v.lng, v.lat] },
-            at: new Date(v.at),
-            accuracy: v.accuracy,
-            simulated: v.simulated,
+      if (u.role !== "delivery") fail(403, "Delivery unavailable.");
+      const result = await mongoose.connection.transaction(async (session) => {
+        const o = await Order.findOne({
+          _id: v.order,
+          partner: u._id,
+          status: { $in: active },
+        }).session(session);
+        if (!o || u.role !== "delivery") fail(403, "Delivery unavailable.");
+        const previous = await Location.findOne({ order: o._id }).session(
+          session,
+        );
+        if (previous && previous.at.getTime() >= v.at) return null;
+        if (previous && Date.now() - previous.updatedAt.getTime() < 1000)
+          return null;
+        o.lastLocationUpdate = new Date(v.at);
+        await o.save({ session });
+        const l = await Location.findOneAndUpdate(
+          {
+            order: o._id,
+            $or: [{ at: { $lt: new Date(v.at) } }, { at: null }],
           },
-        },
-        { upsert: true, new: true },
-      );
+          {
+            $set: {
+              point: { type: "Point", coordinates: [v.lng, v.lat] },
+              at: new Date(v.at),
+              partner: u._id,
+              heading: v.heading ?? null,
+              speed: v.speed ?? null,
+              accuracy: v.accuracy,
+              simulated: v.simulated,
+            },
+          },
+          { upsert: true, new: true, session },
+        );
+        await LocationHistory.create(
+          [
+            {
+              order: o._id,
+              partner: u._id,
+              point: l.point,
+              at: l.at,
+              accuracy: l.accuracy,
+              heading: l.heading,
+              speed: l.speed,
+              simulated: l.simulated,
+            },
+          ],
+          { session },
+        );
+        return { o, l };
+      });
+      if (!result) return true;
+      const { o, l } = result;
+      io.to(room(o)).emit("delivery:location:received", l);
       for (const p of [o.user, o.partner])
         io.to("user:" + p).emit("tracking:point", l);
       return true;
-    });
+    }
+    event("tracking:update", publish);
+    event("delivery:location:update", (v, u) =>
+      publish(
+        {
+          order: v.deliveryId,
+          lat: v.latitude,
+          lng: v.longitude,
+          accuracy: v.accuracy,
+          at: v.timestamp,
+          speed: v.speed,
+          heading: v.heading,
+          simulated: v.simulated,
+        },
+        u,
+      ),
+    );
     event("rtc:config", async () => {
       const iceServers: any[] = [];
       if (process.env.STUN_URL) iceServers.push({ urls: process.env.STUN_URL });
@@ -224,11 +308,44 @@ export function sockets(server: Http) {
           });
       });
   });
-  const watch = Notice.watch([], { fullDocument: "updateLookup" });
+  const watch = Notice.watch([{$match:{operationType:"insert"}}], { fullDocument: "updateLookup" });
   watch.on("change", (e: any) => {
     if (e.fullDocument)
       io.to("user:" + e.fullDocument.user).emit("notification", e.fullDocument);
   });
   watch.on("error", () => console.error("Notification stream interrupted"));
-  return { io, watch };
+  const orderWatch = Order.watch(
+    [
+      {
+        $match: {
+          $or: [
+            { "updateDescription.updatedFields.status": { $exists: true } },
+            { "updateDescription.updatedFields.partner": { $exists: true } },
+          ],
+        },
+      },
+    ],
+    { fullDocument: "updateLookup" },
+  );
+  orderWatch.on("change", (e: any) => {
+    const o = e.fullDocument;
+    if (!o) return;
+    const msg = { deliveryId: String(o._id), status: o.status };
+    const prefix = "delivery:" + o._id + ":";
+    io.to("user:" + o.user).emit("delivery:status:update", msg);
+    if (o.partner)
+      io.to("user:" + o.partner).emit("delivery:status:update", msg);
+    for (const name of io.sockets.adapter.rooms.keys())
+      if (name.startsWith(prefix)) {
+        io.local.to(name).emit("delivery:status:update", msg);
+        if (!active.includes(o.status) || name !== prefix + o.partner) {
+          io.local.to(name).emit("delivery:tracking:stopped", msg);
+          io.local.in(name).socketsLeave(name);
+        }
+      }
+  });
+  orderWatch.on("error", () =>
+    console.error("Delivery status stream interrupted"),
+  );
+  return { io, watch, orderWatch };
 }

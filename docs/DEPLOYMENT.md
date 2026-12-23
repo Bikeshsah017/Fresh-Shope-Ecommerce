@@ -13,11 +13,15 @@ Run the README setup commands. Use either the native Windows replica set or Dock
 5. Configure HTTPS and preferably same-site frontend and API custom domains. Check cookie refresh in the target browsers. Allow only the actual frontend origin. Behind a reverse proxy, configure Express trust-proxy for the known proxy topology before tuning rate limits.
 6. Verify /health and /ready, place a staging COD order, assign and complete a delivery, and exercise customer/support conversations across two devices. Run the automated suites against isolated development databases, never production.
 
+## Admin console verification
+
+With MongoDB running, use `npm run lint`, `npm run typecheck`, `npm test` and `npm run build` from the workspace root. Run `npm run e2e` after building. Set `PLAYWRIGHT_CHANNEL=chrome` if using installed Chrome. The browser fixture starts its own API, routing fixture and temporary database. Separate signed-in browser contexts exercise the customer, assigned courier and administrator. For staging, open an active test order on a physical courier phone and a separate customer device, grant foreground location access on the courier, confirm that the destination pin, road geometry and ETA update, and end the delivery to verify sharing stops. Check the admin map from a separate admin account. Use an actual configured Kathmandu OSRM endpoint during this staging test.
+
 ## Optional services
 
 | Configuration | Function and validation |
 | --- | --- |
-| RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET | Use a test merchant key beginning rzp_test_. Register HTTPS /api/v1/payments/webhook for payment.captured. Match captured order, amount, currency and signature. Submit a sandbox payment and replay its webhook. Approved refunds use the refund record ID as a stable provider idempotency key and require provider-confirmed processing before settlement. [Razorpay refund API](https://razorpay.com/docs/api/refunds/create-normal/). Browser checkout receives the public key from the API. |
+| RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET | Use a test merchant key beginning rzp_test_. Register HTTPS /api/v1/payments/webhook for payment.captured and payment.failed. Failed attempts generate order-linked notifications and callers can retry while their reservation remains open. Match captured order, amount, currency and signature. Submit a sandbox payment and replay its webhook. Approved refunds use the refund record ID as a stable provider idempotency key and require provider-confirmed processing before settlement. [Razorpay refund API](https://razorpay.com/docs/api/refunds/create-normal/). Browser checkout receives the public key from the API. |
 | SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM | Deliver registration/recovery links. Configure Redis for queued order mail and inspect delivery errors. |
 | REDIS_URL | BullMQ retry/backoff jobs, Socket.IO adapter, short-lived GPS records. Use persistent Redis with a no-eviction queue policy. |
 | CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET | Server-side product image upload. Chat images use private storage and authenticated retrieval. |

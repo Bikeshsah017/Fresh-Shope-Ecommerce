@@ -35,27 +35,58 @@ test("catalog photos load for every pack and sign-in can reveal and hide the pas
 });
 test("admin can open the fleet map and sales breakdown", async ({ page }) => {
   await login(page, "admin");
+  await expect(page.getByText("Total orders", { exact: true })).toBeVisible();
+  if (process.env.ADMIN_PREVIEW)
+    await page.screenshot({ path: process.env.ADMIN_PREVIEW });
   await page
-    .getByRole("button", { name: "Active deliveries", exact: true })
+    .getByRole("button", { name: "Switch color theme", exact: true })
+    .click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page
+    .getByRole("button", { name: "Switch color theme", exact: true })
+    .click();
+  await page.getByText("Operational metrics", { exact: true }).click();
+  await expect(
+    page.getByText("Pending refunds", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Toggle admin sidebar" }).click();
+  await expect(
+    page.getByRole("button", { name: "Toggle admin sidebar" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "Toggle admin sidebar" }).click();
+  await page
+    .getByRole("button", { name: "Live Deliveries", exact: true })
     .click();
   await expect(page.getByLabel("Active delivery map")).toBeVisible();
   await expect(page.getByText("No active deliveries.")).toBeVisible();
-  await page
-    .getByRole("button", { name: "Sales breakdown", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Analytics", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Category performance" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Top-selling products" }),
   ).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Customers", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Customers", exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
 });
-test("mango search opens a single suggestion and submits from any catalog page", async ({ page }) => {
+test("mango search opens a single suggestion and submits from any catalog page", async ({
+  page,
+}) => {
   await page.goto("/shop");
   await page.getByRole("button", { name: "Next", exact: true }).click();
   const input = page.getByRole("textbox", { name: "Search groceries" });
   await input.fill(" mang ");
-  const match = page.getByRole("search").getByRole("link", { name: "Alphonso Mangoes" });
+  const match = page
+    .getByRole("search")
+    .getByRole("link", { name: "Alphonso Mangoes" });
   await expect(match).toHaveCount(1);
   await page.getByRole("button", { name: "Search products" }).click();
   await expect(page).toHaveURL(/shop\?q=mang$/);
@@ -184,6 +215,8 @@ test("two browsers exchange chat, GPS and WebRTC media", async ({
   const a = await call("POST", "/addresses", customer.access, {
     label: "Door",
     line: "12 Example Road",
+    lat: 27.72,
+    lng: 85.33,
     postcode: "3060801",
   });
   await call("PUT", "/basket", customer.access, {
@@ -215,16 +248,24 @@ test("two browsers exchange chat, GPS and WebRTC media", async ({
     await login(panel, "admin");
     await expect(panel).toHaveURL(/\/admin$/);
     await panel.getByLabel("Find an order").fill(o._id);
+    await panel.getByLabel("Find an order").press("Enter");
     await panel.getByRole("link", { name: "View live location" }).click();
-    await expect(panel.getByRole("heading", { name: "Order #" + o._id.slice(-6) })).toBeVisible();
-    await expect(panel.getByText("12 Example Road, 3060801")).toBeVisible();
-    await expect(panel.getByText("Market delivery", { exact: true })).toBeVisible();
+    await expect(
+      panel.getByRole("heading", { name: "Order #" + o._id.slice(-6) }),
+    ).toBeVisible();
+    await expect(
+      panel.getByText("12 Example Road, 3060801", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      panel.getByText("Market delivery", { exact: true }),
+    ).toBeVisible();
     const cp = await c.newPage(),
       dp = await d.newPage();
     await Promise.all([login(cp, "customer"), login(dp, "delivery")]);
+    await Promise.all([cp.goto("/track"), dp.goto("/dashboard")]);
     await Promise.all([
-      cp.goto("/orders/" + o._id),
-      dp.goto("/orders/" + o._id),
+      cp.getByRole("link", { name: new RegExp(o._id.slice(-6)) }).click(),
+      dp.getByRole("link", { name: new RegExp(o._id.slice(-6)) }).click(),
     ]);
     await dp
       .getByRole("textbox", { name: "Message", exact: true })
@@ -237,17 +278,41 @@ test("two browsers exchange chat, GPS and WebRTC media", async ({
     await expect(cp.getByText(/GPS update/)).toBeVisible();
     await dp.bringToFront();
     await d.setGeolocation({ latitude: 27.718, longitude: 85.326 });
-    await expect.poll(async () =>
-      (await call("GET", "/tracking/" + o._id, customer.access)).point.coordinates, { timeout: 20000 }
-    ).toEqual([85.326, 27.718]);
+    await expect
+      .poll(
+        async () =>
+          (await call("GET", "/tracking/" + o._id, customer.access)).point
+            .coordinates,
+        { timeout: 20000 },
+      )
+      .toEqual([85.326, 27.718]);
     await expect(cp.locator("#delivery-map")).toContainText("27.71800");
-    await expect(panel.locator("#delivery-map")).toContainText("27.71800", { timeout: 15000 });
-    await cp.locator(".leaflet-tile-loaded, #delivery-map p:has-text('tiles are unavailable')").first().waitFor({ timeout: 30000 });
-    await cp.waitForFunction(() => {
-      const tiles = Array.from(document.querySelectorAll<HTMLImageElement>("#delivery-map img.leaflet-tile"));
-      return tiles.length > 0 && tiles.every(tile => tile.complete);
+    await expect(cp.locator("#delivery-map")).toContainText("1.3 km remaining");
+    await expect(cp.locator("#delivery-map path.delivery-road")).toBeVisible();
+    await expect(panel.locator("#delivery-map")).toContainText("27.71800", {
+      timeout: 15000,
     });
-    await cp.locator("#delivery-map").evaluate(el => el.getAnimations({ subtree: true }).forEach(animation => animation.finish()));
+    await cp
+      .locator(
+        ".leaflet-tile-loaded, #delivery-map p:has-text('tiles are unavailable')",
+      )
+      .first()
+      .waitFor({ timeout: 30000 });
+    await cp.waitForFunction(() => {
+      const tiles = Array.from(
+        document.querySelectorAll<HTMLImageElement>(
+          "#delivery-map img.leaflet-tile",
+        ),
+      );
+      return tiles.length > 0 && tiles.every((tile) => tile.complete);
+    });
+    await cp
+      .locator("#delivery-map")
+      .evaluate((el) =>
+        el
+          .getAnimations({ subtree: true })
+          .forEach((animation) => animation.finish()),
+      );
     await cp
       .locator("#delivery-map")
       .screenshot({ path: ".local/kathmandu-delivery.png" });
@@ -272,9 +337,60 @@ test("two browsers exchange chat, GPS and WebRTC media", async ({
       .toBeGreaterThanOrEqual(2);
     await dp.getByLabel("End call").click();
     await expect(cp.getByLabel("End call")).toBeHidden();
+    await call("POST", "/orders/" + o._id + "/status", delivery.access, {
+      status: "DELIVERY_FAILED",
+    });
+    await expect(dp.locator("#delivery-map")).toHaveCount(0);
   } finally {
     await c.close();
     await d.close();
     await manager.close();
+  }
+});
+test("mobile GPS picker saves a confirmed pin and supports manual entry after denial", async ({
+  browser,
+  baseURL,
+}) => {
+  const c = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+    permissions: ["geolocation"],
+    geolocation: { latitude: 27.72, longitude: 85.33 },
+  });
+  try {
+    const p = await c.newPage();
+    await login(p, "customer");
+    await p.getByRole("button", { name: /Delivering to/ }).click();
+    const dialog = p.getByRole("dialog");
+    await dialog
+      .getByRole("button", { name: "Detect current location" })
+      .click();
+    await expect(dialog.getByLabel("Street address")).toHaveValue(
+      "Fixture Market Road, Kathmandu",
+    );
+    await dialog.getByLabel("Landmark").fill("Test gate");
+    await dialog.getByRole("button", { name: "Confirm location" }).click();
+    await expect(dialog).toHaveCount(0);
+    await p.reload();
+    await p.getByRole("button", { name: /Delivering to/ }).click();
+    await expect(dialog.getByLabel("Saved addresses")).toContainText(
+      "Fixture Market Road",
+    );
+    await p.evaluate(() => {
+      Object.defineProperty(navigator.geolocation, "getCurrentPosition", {
+        configurable: true,
+        value: (_ok: any, fail: any) => fail({ code: 1 }),
+      });
+    });
+    await dialog
+      .getByRole("button", { name: "Detect current location" })
+      .click();
+    await expect(dialog.getByRole("status")).toContainText("Permission denied");
+    await dialog.getByLabel("Street address").fill("Manual fixture street");
+    await dialog.getByLabel("Postal code").fill("3070210");
+    await dialog.getByRole("button", { name: "Confirm location" }).click();
+    await expect(dialog).toHaveCount(0);
+  } finally {
+    await c.close();
   }
 });

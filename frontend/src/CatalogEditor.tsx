@@ -39,6 +39,7 @@ export function CatalogEditor() {
                 original: Math.round(Number(v.original) * 100),
                 organic: v.organic === "yes",
                 featured: v.featured === "yes",
+                seasonal:v.seasonal==="yes",
               });
               await reload();
               notify("Product updated");
@@ -62,7 +63,7 @@ export function CatalogEditor() {
               label="Original price (रु)"
               defaultValue={String(p.original / 100)}
             />
-            {(["organic", "featured"] as const).map((k) => (
+            {(["organic", "featured","seasonal"] as const).map((k) => (
               <label key={k}>
                 {k}
                 <select name={k} defaultValue={p[k] ? "yes" : "no"}>

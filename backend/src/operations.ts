@@ -25,6 +25,10 @@ export async function members(room: string) {
     const t = await Ticket.findOne({ _id: key, status: "OPEN" });
     if (t) return [String(t.user), String(t.agent || "")].filter(Boolean);
   }
+  if (kind === "service" || kind === "packing") {
+    const o=await Order.findOne({_id:key,status:{$in:active}});const peer=kind==="service"?o?.user:o?.packer;
+    if(o?.dispatcher && peer && String(peer)!==String(o.dispatcher))return [String(peer),String(o.dispatcher)];
+  }
   if (kind === "dispatch") {
     const o = await Order.findOne({ _id: key, status: { $in: active } });
     if (o?.dispatcher) return [String(o.partner), String(o.dispatcher)];
@@ -45,10 +49,12 @@ export const ops = Router();
 ops.use(auth);
 ops.get(
   "/active-deliveries",
-  allow("admin", "warehouse"),
+  allow("admin", "warehouse","dispatch"),
   async (_req, res) => {
     const orders = await Order.find({ status: { $in: active } })
-      .select("status slotLabel partner")
+      .select(
+        "status slotLabel partner store slotEnd estimatedArrival +deliveryIssue",
+      )
       .sort("-updatedAt")
       .lean();
     const points = await Location.find({
@@ -62,11 +68,28 @@ ops.get(
         id: o._id,
         status: o.status,
         slot: o.slotLabel,
+        store: o.store || "market",
+        partner: o.partner,
+        eta: o.estimatedArrival,
+        issue: o.deliveryIssue,
+        delayed:
+          o.slotEnd &&
+          Math.max(Date.now(), new Date(o.estimatedArrival || 0).getTime()) >
+            new Date(o.slotEnd).getTime(),
         location: locations.get(String(o._id)) ?? null,
       })),
     });
   },
 );
+ops.put("/delivery-issues/:id", allow("admin","dispatch"), async (req, res) => {
+  const issue = z.string().trim().max(400).parse(req.body.issue);
+  const r = await Order.updateOne(
+    { _id: id.parse(req.params.id), status: { $in: active } },
+    { $set: { deliveryIssue: issue } },
+  );
+  if (!r.matchedCount) fail(409, "Delivery is no longer active.");
+  res.sendStatus(204);
+});
 ops.get("/sales-mix", allow("admin"), async (_req, res) => {
   const [data] = await Order.aggregate([
     { $match: { paid: true, status: "DELIVERED" } },
@@ -236,10 +259,27 @@ ops.get("/tracking/:id", async (req, res) => {
   });
   if (
     !o ||
-    (!["admin", "warehouse"].includes(u.role) &&
+    (!["admin", "warehouse","dispatch"].includes(u.role) &&
       ![String(o.user), String(o.partner)].includes(String(u._id)))
   )
     fail(403, "Tracking unavailable.");
+  const cache = req.app.get("deliveryCache");
+  if (cache?.status === "ready" && o.lastLocationUpdate) {
+    try {
+      const value = JSON.parse((await cache.get("geo:" + o._id)) || "null");
+      if (
+        value &&
+        value.partner === String(o.partner) &&
+        value.order === String(o._id) &&
+        Date.parse(value.at) === o.lastLocationUpdate.getTime()
+      ) {
+        res.json({ data: value });
+        return;
+      }
+    } catch {
+      /* MongoDB is authoritative when the cache is unavailable. */
+    }
+  }
   res.json({ data: await Location.findOne({ order: o._id }) });
 });
 ops.get("/analytics", allow("admin", "warehouse"), async (_req, res) => {
@@ -278,11 +318,11 @@ ops.get("/analytics", allow("admin", "warehouse"), async (_req, res) => {
   });
 });
 ops.get("/staff", allow("admin"), async (_req, res) =>
-  res.json({ data: (await User.find().limit(100)).map(profile) }),
+  res.json({ data: (await User.find().limit(100)).map(u=>({...profile(u),email:u.email?u.email[0]+"***@"+u.email.split("@").pop():""})) }),
 );
 ops.patch("/staff/:id", allow("admin"), async (req, res) => {
   const role = z
-    .enum(["customer", "admin", "warehouse", "support", "delivery"])
+    .enum(["customer", "admin", "warehouse", "dispatch","support", "delivery"])
     .parse(req.body.role);
   const target = id.parse(req.params.id);
   if (target === String(res.locals.user._id))
@@ -334,9 +374,7 @@ ops.post("/assistant", async (req, res) => {
       : hits.length
         ? "Available from the market: " +
           hits
-            .map(
-              (p) => p.name + " (रु " + p.price / 100 + " / " + p.unit + ")",
-            )
+            .map((p) => p.name + " (रु " + p.price / 100 + " / " + p.unit + ")")
             .join(", ") +
           "."
         : "Search by product or category, ask about delivery, or open a support ticket.";

@@ -41,7 +41,7 @@ export async function identify(token: string) {
   )
     fail(401, "Session expired.");
   const u = await User.findById(claims.sub);
-  if (!u) fail(401, "Please sign in again.");
+  if (!u || u.restricted) fail(401, "Please sign in again.");
   return u;
 }
 export const auth: RequestHandler = async (req, res, next) => {
@@ -71,6 +71,7 @@ async function issue(
   res: any,
   family = randomBytes(24).toString("hex"),
 ) {
+  if(!u || u.restricted)fail(403,"Account unavailable.");
   const raw = randomBytes(48).toString("base64url");
   await Token.create({
     user: u._id,

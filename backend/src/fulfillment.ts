@@ -3,7 +3,17 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { auth, allow, fail } from "./auth.js";
 import { id } from "./catalog.js";
-import { Batch, Product, Slot, Order, Notice, User, Audit } from "./models.js";
+import {
+  Batch,
+  Product,
+  Slot,
+  Order,
+  Notice,
+  User,
+  Audit,
+  Location,
+  Store,
+} from "./models.js";
 import { visible } from "./orders.js";
 const { Schema } = mongoose;
 export const Replacement = mongoose.model(
@@ -148,7 +158,7 @@ fulfillment.patch("/substitutions/:id", allow("customer"), async (req, res) => {
 });
 fulfillment.post(
   "/orders/:id/auto-assign",
-  allow("admin"),
+  allow("admin","dispatch"),
   async (req, res) => {
     await mongoose.connection.transaction(async (session) => {
       const o = await Order.findOne({
@@ -171,11 +181,63 @@ fulfillment.post(
         { $group: { _id: "$partner", n: { $sum: 1 } } },
       ]).session(session);
       const counts = new Map(load.map((r) => [String(r._id), r.n]));
-      candidates.sort(
-        (a, b) =>
-          (counts.get(String(a._id)) || 0) - (counts.get(String(b._id)) || 0),
+      const storeCode = o.store || "market";
+      const store = await Store.findOne({ code: storeCode }).session(session);
+      const nearby = store?.point
+        ? await Location.aggregate([
+            {
+              $geoNear: {
+                near: store.point,
+                distanceField: "meters",
+                spherical: true,
+                key: "point",
+                query: {
+                  simulated: { $ne: true },
+                  at: { $gte: new Date(Date.now() - 90000) },
+                },
+              },
+            },
+            {
+              $lookup: {
+                from: Order.collection.name,
+                localField: "order",
+                foreignField: "_id",
+                as: "delivery",
+              },
+            },
+            { $unwind: "$delivery" },
+            {
+              $match: {
+                "delivery.status": {
+                  $in: ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"],
+                },
+                $expr: { $eq: ["$partner", "$delivery.partner"] },
+              },
+            },
+            { $group: { _id: "$partner", distance: { $min: "$meters" } } },
+          ])
+        : [];
+      const distances = new Map(nearby.map((r) => [String(r._id), r.distance]));
+      const eligible = candidates.filter(
+        (p) =>
+          (!p.deliveryStores?.length || p.deliveryStores.includes(storeCode)) &&
+          (counts.get(String(p._id)) || 0) < (p.deliveryCapacity ?? 3),
       );
-      o.partner = candidates[0]._id;
+      if (!eligible.length)
+        fail(409, "No available partner has capacity for this store.");
+      eligible.sort(
+        (a, b) =>
+          (counts.get(String(a._id)) || 0) - (counts.get(String(b._id)) || 0) ||
+          (distances.get(String(a._id)) ?? Infinity) -
+            (distances.get(String(b._id)) ?? Infinity),
+      );
+      o.partner = eligible[0]._id;
+      await User.updateOne(
+        { _id: o.partner },
+        { $inc: { assignmentVersion: 1 } },
+        { session },
+      );
+      o.trackingStartedAt = new Date();
       o.dispatcher = res.locals.user._id;
       o.status = "PARTNER_ASSIGNED";
       o.timeline.push({

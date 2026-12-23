@@ -1,8 +1,9 @@
+import { AdminOrderOperations } from "./AdminOrderOperations";
 import { Replacements } from "./Fulfillment";
 import { Push } from "./Push";
 import { GoogleLogin } from "./GoogleLogin";
 import { Button } from "./components/ui/button";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Minus, ArrowRight, Trash2, Eye, EyeOff } from "lucide-react";
@@ -116,7 +117,11 @@ export function AuthPage() {
             await login(r.data.data);
             nav(
               loc.state?.from ||
-                (r.data.data.user.role === "admin" ? "/admin" : r.data.data.user.role === "customer" ? "/" : "/dashboard"),
+                (r.data.data.user.role === "admin"
+                  ? "/admin"
+                  : r.data.data.user.role === "customer"
+                    ? "/"
+                    : "/dashboard"),
             );
           } else {
             notify(r.data.data);
@@ -282,6 +287,7 @@ export function Addresses() {
   );
 }
 type CheckoutAddress = {
+  store?: string;
   _id: string;
   label: string;
   line: string;
@@ -296,7 +302,7 @@ export function Checkout() {
     queryKey: ["addresses", user?.id],
     queryFn: () => get("/addresses"),
   });
-  const slots = useQuery<{ _id: string; label: string }[]>({
+  const slots = useQuery<{ _id: string; label: string; store: string }[]>({
     queryKey: ["slots"],
     queryFn: () => get("/slots"),
     refetchOnMount: "always",
@@ -310,6 +316,11 @@ export function Checkout() {
     queryFn: () => get("/integrations"),
   });
   const [choice, setChoice] = useState<string>();
+  useEffect(() => {
+    const reset = () => setChoice(undefined);
+    window.addEventListener("fresh-address-confirmed", reset);
+    return () => window.removeEventListener("fresh-address-confirmed", reset);
+  }, []);
   const [postcode, setPostcode] = useState("");
   const [coupon, setCoupon] = useState("");
   const quote = useQuery({
@@ -321,14 +332,32 @@ export function Checkout() {
   const [key] = useState(
     () => sessionStorage.getItem(storageKey) || crypto.randomUUID(),
   );
-  const areas = stores.data?.find((s) => s.code === "market")?.postcodes || [];
+  const areas = stores.data?.flatMap((s) => s.postcodes) || [];
   const saved = addresses.data || [];
   const selected =
-    choice ?? saved.find((a) => areas.includes(a.postcode))?._id ?? "new";
+    choice ??
+    saved.find(
+      (a) =>
+        a._id === localStorage.getItem("fresh-address:" + user?.id) &&
+        areas.includes(a.postcode),
+    )?._id ??
+    saved.find((a) => areas.includes(a.postcode))?._id ??
+    "new";
   const deliveryPostcode =
     selected === "new"
       ? postcode
       : saved.find((a) => a._id === selected)?.postcode || "";
+  const chosenStore = saved.find((a) => a._id === selected)?.store;
+  const serviceCodes =
+    stores.data
+      ?.filter((s) => s.postcodes.includes(deliveryPostcode))
+      .map((s) => s.code) || [];
+  const availableSlots = slots.data?.filter(
+    (s) =>
+      !deliveryPostcode ||
+      (serviceCodes.includes(s.store) &&
+        (!chosenStore || chosenStore === s.store)),
+  );
   const outside =
     deliveryPostcode.length >= 5 &&
     stores.isSuccess &&
@@ -337,7 +366,7 @@ export function Checkout() {
     addresses.isSuccess &&
     stores.isSuccess &&
     areas.includes(deliveryPostcode) &&
-    !!slots.data?.length &&
+    !!availableSlots?.length &&
     quote.isSuccess &&
     !quote.isFetching;
   if (!cart.lines.length) return <Empty title="Your basket is empty" />;
@@ -367,6 +396,7 @@ export function Checkout() {
                 slot: v.slot,
                 method: v.method,
                 notes: v.notes,
+                phone: v.phone?.trim() || undefined,
                 substitution: v.substitution,
                 coupon,
                 key,
@@ -482,14 +512,14 @@ export function Checkout() {
             <label>
               Delivery slot
               <select name="slot" required>
-                {!slots.data?.length && (
+                {!availableSlots?.length && (
                   <option value="">
                     {slots.isLoading
                       ? "Loading slots…"
                       : "No delivery slots available"}
                   </option>
                 )}
-                {slots.data?.map((s) => (
+                {availableSlots?.map((s) => (
                   <option key={s._id} value={s._id}>
                     {s.label}
                   </option>
@@ -573,6 +603,12 @@ export function Checkout() {
             </label>
             <details>
               <summary>Order notes &amp; substitutions</summary>
+              <Field
+                name="phone"
+                type="tel"
+                label="Delivery contact number (optional)"
+                required={false}
+              />
               <label>
                 Order notes
                 <textarea name="notes" maxLength={500} />
@@ -601,21 +637,35 @@ export function Orders({ tracking = false }: { tracking?: boolean }) {
   return (
     <>
       <h1>{tracking ? "Track your order" : "Your orders"}</h1>
-      {tracking && <p>Choose an order to see its delivery status. The live map appears when a courier is assigned and updates when they share GPS.</p>}
+      {tracking && (
+        <p>
+          Choose an order to see its delivery status. The live map appears when
+          a courier is assigned and updates when they share GPS.
+        </p>
+      )}
       {r.error ? (
         <p>{err(r.error)}</p>
       ) : r.data?.length ? (
         r.data.map((o: any) => {
-          const live = tracking && ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(o.status);
+          const live =
+            tracking &&
+            ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(
+              o.status,
+            );
           return (
-          <Link className="listrow" to={"/orders/" + o._id + (live ? "#delivery-map" : "")} key={o._id}>
-            <strong>Order #{o._id.slice(-6)}</strong>
-            <span>{o.status.replaceAll("_", " ")}</span>
-            <b>{rs(o.total, o.currency || "INR")}</b>
-            {live && <span>View live map</span>}
-            <ArrowRight size={16} />
-          </Link>
-        );})
+            <Link
+              className="listrow"
+              to={"/orders/" + o._id + (live ? "#delivery-map" : "")}
+              key={o._id}
+            >
+              <strong>Order #{o._id.slice(-6)}</strong>
+              <span>{o.status.replaceAll("_", " ")}</span>
+              <b>{rs(o.total, o.currency || "INR")}</b>
+              {live && <span>View live map</span>}
+              <ArrowRight size={16} />
+            </Link>
+          );
+        })
       ) : (
         <Empty title={r.isLoading ? "Loading orders…" : "No orders yet"} />
       )}
@@ -631,8 +681,18 @@ export function OrderPage() {
     refetchInterval: 5000,
   });
   const [channel, Channel] = useState("order");
+  useEffect(() => {
+    const refresh = (e: any) => {
+      if (e.deliveryId === id) void r.refetch();
+    };
+    socket?.on("delivery:status:update", refresh);
+    return () => {
+      socket?.off("delivery:status:update", refresh);
+    };
+  }, [socket, id]);
   const o = r.data;
-  if (!o) return <p>{r.error ? err(r.error) : "Loading order…"}</p>;
+  if (!o || r.isError)
+    return <p>{r.error ? err(r.error) : "Loading order…"}</p>;
   const active = ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(
     o.status,
   );
@@ -666,9 +726,19 @@ export function OrderPage() {
   return (
     <>
       <div className="crumb">
-        <Link to={user?.role === "admin" ? "/admin" : "/orders"}>{user?.role === "admin" ? "Admin panel" : "Orders"}</Link> / Details
+        <Link to={user?.role === "admin" ? "/admin" : "/orders"}>
+          {user?.role === "admin" ? "Admin panel" : "Orders"}
+        </Link>{" "}
+        / Details
       </div>
       <h1>Order #{o._id.slice(-6)}</h1>
+      {user?.role === "admin" && (
+        <AdminOrderOperations
+          key={o._id + user.id}
+          order={o}
+          refresh={() => r.refetch()}
+        />
+      )}
       <div className="columns">
         <section className="panel">
           <h2>{o.status.replaceAll("_", " ")}</h2>
@@ -703,12 +773,12 @@ export function OrderPage() {
           <p>
             {o.method} · {o.paid ? "Paid" : "Unpaid"}
           </p>
-          {o.status === "PENDING_PAYMENT" && (
+          {user?.role === "customer" && o.status === "PENDING_PAYMENT" && (
             <button className="primary" onClick={() => void pay()}>
               Open test payment
             </button>
           )}
-          {user?.role === "customer" && (
+          {(user?.role === "customer" || user?.role === "admin") && (
             <button
               onClick={async () => {
                 try {
@@ -734,14 +804,27 @@ export function OrderPage() {
           <h2>Delivery</h2>
           {user?.role === "admin" && (
             <dl>
-              <dt>Customer</dt><dd>{o.customerName || "Unavailable"}</dd>
-              <dt>Delivery partner</dt><dd>{o.partnerName || (o.partner ? "Unavailable" : "Unassigned")}</dd>
-              {o.notes && <><dt>Order notes</dt><dd>{o.notes}</dd></>}
+              <dt>Customer</dt>
+              <dd>{o.customerName || "Unavailable"}</dd>
+              <dt>Delivery partner</dt>
+              <dd>
+                {o.partnerName || (o.partner ? "Unavailable" : "Unassigned")}
+              </dd>
+              {o.notes && (
+                <>
+                  <dt>Order notes</dt>
+                  <dd>{o.notes}</dd>
+                </>
+              )}
             </dl>
           )}
           <p>
             {o.address.line}, {o.address.postcode}
           </p>
+          {o.address.landmark && <p>Landmark: {o.address.landmark}</p>}
+          {active && user?.role === "customer" && (
+            <p>Courier: {o.partnerName || "Assigned delivery partner"}</p>
+          )}
           <p>{o.slotLabel}</p>
           {active && <a href="#delivery-map">Track delivery on the map</a>}
           {o.timeline.map((t: any) => (
@@ -751,11 +834,18 @@ export function OrderPage() {
             </p>
           ))}
           {o.deliveryCode && <h3>Delivery code · {o.deliveryCode}</h3>}
-          {user?.role === "customer" &&
+          {(user?.role === "customer" || user?.role === "admin") &&
             ["CONFIRMED", "PENDING_PAYMENT"].includes(o.status) && (
               <Form
                 label="Cancel order"
                 submit={async () => {
+                  if (
+                    user?.role === "admin" &&
+                    !window.confirm(
+                      "Cancel this order and release its reserved stock?",
+                    )
+                  )
+                    return;
                   await api.post("/orders/" + id + "/status", {
                     status: "CANCELLED",
                   });
@@ -777,24 +867,54 @@ export function OrderPage() {
         </section>
       </div>
       <Replacements order={o} />
-      {active && <Tracking key={o._id} order={o} />}
+      {active && <Tracking key={o._id + ":" + o.partner} order={o} />}
       {active && socket && (
         <>
-          {user?.role === "delivery" && (
+          {(user?.role === "delivery" ||
+            user?.role === "customer" ||
+            user?.id === o.dispatcher) && (
             <label>
               Conversation
               <select value={channel} onChange={(e) => Channel(e.target.value)}>
-                <option value="order">Customer</option>
-                <option value="dispatch">Assigned dispatcher</option>
+                {user?.role === "delivery" ? (
+                  <>
+                    <option value="order">Customer</option>
+                    <option value="dispatch">Assigned dispatcher</option>
+                  </>
+                ) : user?.role === "customer" ? (
+                  <>
+                    <option value="order">Courier</option>
+                    {o.dispatcher && (
+                      <option value="service">Assigned dispatcher</option>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <option value="order">Courier</option>
+                    <option value="service">Customer</option>
+                    {o.packer && o.packer !== o.dispatcher && (
+                      <option value="packing">Packing staff</option>
+                    )}
+                  </>
+                )}
               </select>
             </label>
           )}
           {(user?.role === "customer" ||
             user?.role === "delivery" ||
-            user?.id === o.dispatcher) && (
+            user?.id === o.dispatcher ||
+            user?.id === o.packer) && (
             <Room
               key={channel}
-              room={(user?.role === "admin" ? "dispatch" : channel) + ":" + id}
+              room={
+                (user?.id === o.dispatcher && channel === "order"
+                  ? "dispatch"
+                  : user?.id === o.packer && user?.id !== o.dispatcher
+                    ? "packing"
+                    : channel) +
+                ":" +
+                id
+              }
             />
           )}
         </>
@@ -824,7 +944,8 @@ export function Support() {
               </small>
               <p>{t.body}</p>
               {t.status === "OPEN" &&
-                (user?.role === "support" && !t.agent ? (
+                ((user?.role === "support" || user?.role === "admin") &&
+                !t.agent ? (
                   <Form
                     label="Accept ticket"
                     submit={async () => {
@@ -833,7 +954,10 @@ export function Support() {
                     }}
                   />
                 ) : (
-                  <button onClick={() => R("ticket:" + t._id)}>
+                  <button
+                    disabled={user?.id !== t.agent && user?.id !== t.user}
+                    onClick={() => R("ticket:" + t._id)}
+                  >
                     Open conversation
                   </button>
                 ))}

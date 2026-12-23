@@ -186,11 +186,28 @@ header {
   overflow: hidden;
   box-shadow: 0 14px 32px #123c2521;
 }
-.suggest a img { width: 40px; height: 40px; object-fit: contain; border-radius: 9px; background: white; }
-.suggest a span { flex: 1; }
-.suggest a small { font-size: 11px; margin-top: 3px; }
-.suggest a:hover, .suggest a:focus-visible { background: var(--soft); }
-.search:focus-within { border-color: var(--green); box-shadow: 0 0 0 2px var(--soft); }
+.suggest a img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 9px;
+  background: white;
+}
+.suggest a span {
+  flex: 1;
+}
+.suggest a small {
+  font-size: 11px;
+  margin-top: 3px;
+}
+.suggest a:hover,
+.suggest a:focus-visible {
+  background: var(--soft);
+}
+.search:focus-within {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px var(--soft);
+}
 .suggest a {
   display: flex;
   align-items: center;
@@ -280,7 +297,8 @@ main.wrap {
   min-height: clamp(355px, 31vw, 440px);
   margin-top: clamp(16px, 2vw, 30px);
   border-radius: 24px;
-  background: radial-gradient(ellipse at 25% 125%, #376448, transparent 60%), #173f32;
+  background:
+    radial-gradient(ellipse at 25% 125%, #376448, transparent 60%), #173f32;
   display: flex;
   align-items: center;
   color: #fff9e9;
@@ -291,7 +309,6 @@ main.wrap {
   border-radius: 38% 0 0 0 / 78% 0 0 0;
   z-index: -1;
   background: url("/images/harvest.webp") center 52% / cover no-repeat;
-
 }
 .heroimage.slide1 {
   background-image: url("/images/bread.webp");
@@ -317,7 +334,11 @@ main.wrap {
 .eyebrow {
   color: #d8e9a1;
 }
-.hero .primary { background: #deedaa; color: #163d30; border-radius: 100px; }
+.hero .primary {
+  background: #deedaa;
+  color: #163d30;
+  border-radius: 100px;
+}
 .hero h1 {
   font-family: Georgia, "Times New Roman", serif;
   letter-spacing: -0.057em;
@@ -426,7 +447,12 @@ main.wrap {
 .product:hover {
   transform: translateY(-2px);
 }
-.departments img { width: 84%; height: 84%; object-fit: contain; mix-blend-mode: multiply; }
+.departments img {
+  width: 84%;
+  height: 84%;
+  object-fit: contain;
+  mix-blend-mode: multiply;
+}
 .departments span {
   overflow: hidden;
   display: grid;
@@ -453,7 +479,9 @@ main.wrap {
   position: relative;
   background: white;
 }
-.product:hover { box-shadow: 0 9px 24px #173f3216; }
+.product:hover {
+  box-shadow: 0 9px 24px #173f3216;
+}
 .photo img,
 .photo .placeholder {
   display: block;
@@ -953,15 +981,24 @@ html[data-theme="dark"] {
     padding-bottom: 142px;
     border-radius: 17px;
   }
-  .herocopy { width: 100%; padding: 22px; }
+  .herocopy {
+    width: 100%;
+    padding: 22px;
+  }
   .heroimage {
     inset: auto 0 0;
     height: 142px;
     border-radius: 22% 0 0 0 / 44% 0 0 0;
     background-position: center 52%;
   }
-  .hero h1 { font-size: clamp(42px, 9vw, 56px); }
-  .hero p { font-size: 13px; max-width: 370px; margin: 8px 0 14px; }
+  .hero h1 {
+    font-size: clamp(42px, 9vw, 56px);
+  }
+  .hero p {
+    font-size: 13px;
+    max-width: 370px;
+    margin: 8px 0 14px;
+  }
   .eyebrow {
     font-size: 8px;
   }
@@ -1105,14 +1142,135 @@ html[data-theme="dark"] {
   }
 }
 
-.service-links { display: flex; align-items: center; justify-content: flex-end; gap: clamp(8px, 2vw, 28px); padding: 5px 0; }
-.service-links a { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; font-size: 13px; font-weight: 600; }
-.service-links a.active, .service-links a:hover { color: var(--green); text-decoration: underline; }
-.contact-details { margin: 24px 0; }
-.contact-details dt { color: var(--muted); font-size: 13px; }
-.contact-details dd { margin: 4px 0 16px; }
-.contact-details a { font-weight: 600; text-decoration: underline; }
+.address-picker {
+  width: min(560px, 96vw);
+  max-height: 90dvh;
+  overscroll-behavior: contain;
+}
+.address-picker label,
+.address-fields {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+.address-map {
+  height: 225px;
+  border-radius: 12px;
+  margin: 12px 0;
+  background: var(--soft);
+}
+.destination-pin {
+  background: #bb511d;
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #8a3d19;
+}
+.courier-marker {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #175537;
+  color: white;
+  border: 2px solid white;
+  box-shadow: 0 2px 8px #0004;
+  transition: transform 0.8s linear;
+}
+.tracking-panel:fullscreen {
+  background: var(--paper);
+  overflow: auto;
+}
+.tracking-panel:fullscreen .map {
+  height: 60vh;
+}
+.track-actions {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .courier-marker {
+    transition: none;
+  }
+}
+@media (max-width: 900px) {
+  .top .location {
+    display: flex;
+    padding: 4px;
+  }
+  .top .location small {
+    display: none;
+  }
+}
 @media (max-width: 680px) {
-  .service-links { justify-content: space-between; gap: 4px; }
-  .service-links a { font-size: 12px; min-height: 38px; }
+  .top {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+  .top .location {
+    font-size: 11px;
+    gap: 2px;
+  }
+  .top .location svg {
+    width: 14px;
+  }
+  .address-picker {
+    align-self: end;
+    width: 100%;
+    border-radius: 18px 18px 0 0;
+    padding: 20px;
+  }
+  .address-map {
+    height: 185px;
+  }
+}
+.service-links {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: clamp(8px, 2vw, 28px);
+  padding: 5px 0;
+}
+.service-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.service-links a.active,
+.service-links a:hover {
+  color: var(--green);
+  text-decoration: underline;
+}
+.contact-details {
+  margin: 24px 0;
+}
+.contact-details dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.contact-details dd {
+  margin: 4px 0 16px;
+}
+.contact-details a {
+  font-weight: 600;
+  text-decoration: underline;
+}
+@media (max-width: 680px) {
+  .service-links {
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .service-links a {
+    font-size: 12px;
+    min-height: 38px;
+  }
+}
+
+/* Render a low-contrast street grid until the first tile arrives. */
+.address-map:not(:has(.leaflet-tile-loaded)), .tracking-panel .map:not(:has(.leaflet-tile-loaded)) {
+  background-color: var(--soft);
+  background-image: linear-gradient(30deg, transparent 47%, var(--paper) 48%, var(--paper) 51%, transparent 52%), linear-gradient(100deg, transparent 46%, var(--paper) 47%, var(--paper) 50%, transparent 51%);
+  background-size: 64px 76px, 96px 68px;
 }

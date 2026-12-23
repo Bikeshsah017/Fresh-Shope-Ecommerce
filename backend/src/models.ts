@@ -2,7 +2,7 @@ import mongoose, { Schema } from "mongoose";
 const str = { type: String, required: true };
 const ref = { type: Schema.Types.ObjectId, required: true };
 const money = { type: Number, min: 0, required: true };
-const roles = ["customer", "admin", "delivery", "warehouse", "support"];
+const roles = ["customer", "admin", "delivery", "warehouse", "dispatch", "support"];
 function model(
   name: string,
   fields: Record<string, any>,
@@ -18,9 +18,15 @@ export const User = model("User", {
   hash: { ...str, select: false },
   role: { type: String, enum: roles, default: "customer" },
   googleSub: { type: String, unique: true, sparse: true },
+  businessPhone: {type:String,select:false},
+  profileImage: String,
+  restricted: Boolean,
   verified: { type: Boolean, default: false },
   promo: Boolean,
   online: Boolean,
+  deliveryCapacity: { type: Number, default: 3 },
+  deliveryStores: [String],
+  assignmentVersion: Number,
   pushTokens: { type: [String], select: false },
 });
 export const Token = model(
@@ -104,14 +110,25 @@ export const Basket = model("Cart", {
   saved: [String],
   merges: [String],
 });
-export const Address = model("Address", {
-  user: ref,
-  label: str,
-  line: str,
-  postcode: str,
-  lat: Number,
-  lng: Number,
-});
+export const Address = model(
+  "Address",
+  {
+    store: String,
+    user: ref,
+    label: str,
+    line: str,
+    postcode: str,
+    lat: Number,
+    lng: Number,
+    city: String,
+    landmark: String,
+    location: {
+      type: new Schema({ type: String, coordinates: [Number] }, { _id: false }),
+      default: undefined,
+    },
+  },
+  [[{ location: "2dsphere" }]],
+);
 export const Order = model(
   "Order",
   {
@@ -124,6 +141,7 @@ export const Order = model(
         name: str,
         unit: str,
         qty: money,
+        image:String,sku:String,original:Number,
         price: money,
         category: String,
         allocations: [{ _id: false, batch: ref, qty: money }],
@@ -132,7 +150,17 @@ export const Order = model(
     address: { type: Object, required: true },
     slot: ref,
     slotLabel: String,
+    store: String,
+    pickupLocation: Object,
+    trackingStartedAt: Date,
+    trackingCompletedAt: Date,
+    lastLocationUpdate: Date,
+    deliveryIssue: { type: String, select: false },
+    distanceRemaining: Number,
+    estimatedArrival: Date,
+    slotEnd: Date,
     currency: { type: String, enum: ["INR", "NPR"] },
+    contact: {type:Object,select:false},
     subtotal: money,
     discount: money,
     tax: money,
@@ -144,6 +172,8 @@ export const Order = model(
     partner: Schema.Types.ObjectId,
     accepted: Boolean,
     dispatcher: Schema.Types.ObjectId,
+    packer:Schema.Types.ObjectId,
+    paidAt:Date,
     notes: String,
     substitution: String,
     timeline: [
@@ -195,11 +225,31 @@ export const Location = model(
   {
     order: { ...ref, unique: true },
     point: { type: { type: String, default: "Point" }, coordinates: [Number] },
+    partner: Schema.Types.ObjectId,
+    heading: Number,
+    speed: Number,
     accuracy: Number,
     at: Date,
     simulated: Boolean,
   },
   [[{ at: 1 }, { expireAfterSeconds: 86400 }], [{ point: "2dsphere" }]],
+);
+export const LocationHistory = model(
+  "DeliveryLocationHistory",
+  {
+    order: ref,
+    partner: ref,
+    point: { type: Object, required: true },
+    accuracy: Number,
+    heading: Number,
+    speed: Number,
+    at: Date,
+    simulated: Boolean,
+  },
+  [
+    [{ order: 1, partner: 1, at: 1 }, { unique: true }],
+    [{ at: 1 }, { expireAfterSeconds: 86400 }],
+  ],
 );
 export const Audit = model("AuditLog", {
   actor: ref,
