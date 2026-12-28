@@ -1,9 +1,17 @@
+import {
+  productUpload,
+  productFields,
+  preparePhoto,
+  storePhoto,
+} from "./productPhotos.js";
+import { ensureMarketSlots } from "./deliverySlots.js";
 import { postcodePattern } from "./nepal.js";
 import { Router } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { auth, allow, fail } from "./auth.js";
 import {
+  ProductPhoto,
   Product,
   Banner,
   Batch,
@@ -48,7 +56,7 @@ export const productSchema = z.object({
   name: z.string().min(2).max(100),
   slug: z.string().regex(/^[a-z0-9-]+$/),
   sku: z.string().min(1).max(30),
-  description: z.string().max(2000),
+  description: z.string().trim().min(1).max(2000),
   category: z.string().min(1).max(50),
   unit: z.string().min(1).max(30),
   price: z.number().int().positive(),
@@ -68,12 +76,12 @@ export const productSchema = z.object({
   seasonal: z.boolean().optional(),
   active: z.boolean().optional(),
 });
-export async function stockRows(rows: any[]) {
+export async function stockRows(rows: any[], store = "market") {
   const counts = await Batch.aggregate([
     {
       $match: {
         product: { $in: rows.map((r) => r._id) },
-        store: "market",
+        store,
         expires: { $gt: new Date() },
       },
     },
@@ -98,10 +106,31 @@ export async function stockRows(rows: any[]) {
     stock: map.get(String(r._id)) || 0,
   }));
 }
-catalog.get("/products", async (req, res) => {
+catalog.get("/product-photos/:id", async (req, res) => {
+  const photo = await ProductPhoto.findById(id.parse(req.params.id)).select(
+    "bytes",
+  );
+  if (!photo) fail(404, "Product photo unavailable.");
+  res
+    .set({
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "Cross-Origin-Resource-Policy": "cross-origin",
+    })
+    .type("image/webp")
+    .send(photo.bytes);
+});
+const storeCode = z.string().trim().min(1).max(80).default("market");
+async function listProducts(
+  req: import("express").Request,
+  res: import("express").Response,
+  archived = false,
+  savedIds?: string[],
+) {
   const q = z
     .object({
+      store: storeCode,
       variants: z.enum(["true"]).optional(),
+      offers: z.enum(["true"]).optional(),
       q: z.string().max(80).optional(),
       category: z.string().max(50).optional(),
       sort: z.enum(["name", "price", "-price", "featured"]).default("featured"),
@@ -115,8 +144,10 @@ catalog.get("/products", async (req, res) => {
       max: z.coerce.number().nonnegative().optional(),
     })
     .parse(req.query);
-  const filter: any = { active: true };
-  if (!q.variants) filter.parent = null;
+  const filter: any = { active: !archived };
+  if (!q.variants && !savedIds) filter.parent = null;
+  if (savedIds) filter._id = { $in: savedIds };
+  if (q.offers) filter.$expr = { $gt: ["$original", "$price"] };
   if (q.q)
     filter.name = {
       $regex: q.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
@@ -128,7 +159,7 @@ catalog.get("/products", async (req, res) => {
       { $group: { _id: "$product", avg: { $avg: "$rating" } } },
       { $match: { avg: { $gte: q.rating } } },
     ]);
-    filter._id = { $in: matches.map((x) => x._id) };
+    filter.$and = [{ _id: { $in: matches.map((x) => x._id) } }];
   }
   if (q.category) filter.category = q.category;
   if (q.organic) filter.organic = true;
@@ -139,18 +170,26 @@ catalog.get("/products", async (req, res) => {
       ...(q.max !== undefined ? { $lte: q.max } : {}),
     };
   const rows = await Product.find(filter)
-    .sort(q.sort === "featured" ? { featured: -1, sku: 1 } : q.sort)
+    .sort(q.sort === "featured" ? "-featured sku" : q.sort + " sku")
     .skip((q.page - 1) * q.limit)
     .limit(q.limit);
   res.json({
-    data: await stockRows(rows),
+    data: await stockRows(rows, q.store),
     meta: { page: q.page, total: await Product.countDocuments(filter) },
   });
+}
+catalog.get("/products", (req, res) => listProducts(req, res));
+// Guests also have wishlists. Look up only public, active product IDs, including exact packs.
+catalog.post("/products/saved", async (req, res) => {
+  const { ids } = z.object({ids: z.array(id).max(500)}).parse(req.body);
+  await listProducts(req, res, false, ids);
 });
 catalog.get("/products/:slug", async (req, res) => {
   const p = await Product.findOne({ slug: req.params.slug, active: true });
   if (!p) fail(404, "Product unavailable.");
-  res.json({ data: (await stockRows([p]))[0] });
+  res.json({
+    data: (await stockRows([p], storeCode.parse(req.query.store)))[0],
+  });
 });
 catalog.get("/categories", async (_req, res) =>
   res.json({ data: await Product.distinct("category", { active: true }) }),
@@ -158,14 +197,14 @@ catalog.get("/categories", async (_req, res) =>
 catalog.get("/stores", async (_req, res) =>
   res.json({ data: await Store.find() }),
 );
-catalog.get("/slots", async (_req, res) =>
-  res.json({
-    data: await Slot.find({
-      start: { $gt: new Date() },
-      capacity: { $gt: 0 },
-    }).sort("start"),
-  }),
-);
+catalog.get("/slots", async (_req, res) => {
+  await ensureMarketSlots();
+  const slots = await Slot.find({
+    start: { $gt: new Date() },
+    capacity: { $gt: 0 },
+  }).sort("start");
+  res.json({ data: slots });
+});
 catalog.get("/variants/:id", async (req, res) => {
   const p = await Product.findById(id.parse(req.params.id));
   if (!p) fail(404, "Product missing.");
@@ -176,6 +215,7 @@ catalog.get("/variants/:id", async (req, res) => {
         active: true,
         $or: [{ _id: parent }, { parent }],
       }).sort("price"),
+      storeCode.parse(req.query.store),
     ),
   });
 });
@@ -190,6 +230,9 @@ catalog.get("/banners", async (_req, res) =>
   res.json({ data: await Banner.find().sort("position") }),
 );
 catalog.use(auth);
+catalog.get("/archived-products", allow("admin"), (req, res) =>
+  listProducts(req, res, true),
+);
 catalog.put("/banners/:id", allow("admin"), async (req, res) => {
   const copy = z
     .array(z.string().min(1).max(260))
@@ -205,23 +248,108 @@ catalog.put("/banners/:id", allow("admin"), async (req, res) => {
     ),
   });
 });
-catalog.post("/products", allow("admin"), async (req,res)=>{
- const v=productSchema.extend({parent:id.optional()}).parse(req.body);
- if(v.parent && !await Product.exists({_id:v.parent,parent:null,active:true})) fail(422,"Select an active base product.");
- res.status(201).json({data:await Product.create(v)});
+const openingBatch = z.object({
+  store: storeCode,
+  code: z.string().trim().min(1).max(60),
+  qty: z.number().int().min(1).max(10000),
+  expires: z.coerce
+    .date()
+    .refine(
+      (date) => date.getTime() > Date.now(),
+      "Enter a future expiry date.",
+    ),
 });
-catalog.patch("/products/:id", allow("admin"), async (req, res) =>
-  res.json({
-    data:
-      (await Product.findByIdAndUpdate(
-        id.parse(req.params.id),
-        productSchema.partial().parse(req.body),
-        { new: true, runValidators: true },
-      )) || fail(404, "Product missing."),
-  }),
+
+// Touch the parent in the transaction so a concurrent archive or reparent cannot orphan a pack.
+async function validateParent(parent: string, session: mongoose.ClientSession) {
+  const result = await Product.updateOne(
+    { _id: parent, parent: null, active: true },
+    { $inc: { packRevision: 1 } },
+    { session },
+  );
+  if (!result.matchedCount) fail(422, "Choose an active standalone product.");
+}
+async function ensureNoPacks(key: string, session: mongoose.ClientSession) {
+  if (await Product.exists({ parent: key, active: true }).session(session))
+    fail(409, "Move or archive the active pack sizes for this product first.");
+}
+catalog.post("/products", allow("admin"), productUpload, async (req, res) => {
+  const multipart = !!req.is("multipart/form-data");
+  const { openingStock, ...v } = productSchema
+    .extend({ parent: id.optional(), openingStock: openingBatch.optional() })
+    .parse(productFields(req.body, multipart));
+  const bytes = multipart ? await preparePhoto(req.file) : undefined;
+  const product = await mongoose.connection.transaction(async (session) => {
+    if (v.parent) await validateParent(v.parent, session);
+    if (
+      openingStock &&
+      !(await Store.exists({ code: openingStock.store }).session(session))
+    )
+      fail(422, "Choose an available stock location.");
+    const image = bytes ? await storePhoto(bytes, session) : v.image;
+    const [created] = await Product.create([{ ...v, image }], { session });
+    if (openingStock) {
+      await Batch.create([{ ...openingStock, product: created._id }], {
+        session,
+      });
+      await Audit.create(
+        [
+          {
+            actor: res.locals.user._id,
+            action:
+              "Opening stock " + openingStock.qty + " at " + openingStock.store,
+            target: String(created._id),
+          },
+        ],
+        { session },
+      );
+    }
+    return created;
+  });
+  res.status(201).json({ data: product });
+});
+catalog.patch(
+  "/products/:id",
+  allow("admin"),
+  productUpload,
+  async (req, res) => {
+    const key = id.parse(req.params.id);
+    const fields = productSchema
+      .partial()
+      .extend({ parent: id.nullable().optional() })
+      .parse(productFields(req.body, !!req.is("multipart/form-data")));
+    const bytes = req.file ? await preparePhoto(req.file) : undefined;
+    const product = await mongoose.connection.transaction(async (session) => {
+      const previous = await Product.findById(key).session(session);
+      if (!previous) fail(404, "Product missing.");
+      const parent =
+        fields.parent === undefined ? previous.parent : fields.parent;
+      if (parent && (fields.active ?? previous.active)) {
+        if (String(parent) === String(previous._id))
+          fail(422, "A product cannot be its own parent.");
+        await validateParent(String(parent), session);
+      }
+      if (parent || fields.active === false) await ensureNoPacks(key, session);
+      const update = bytes
+        ? { ...fields, image: await storePhoto(bytes, session) }
+        : fields;
+      const p = await Product.findByIdAndUpdate(key, update, {
+        session,
+        new: true,
+        runValidators: true,
+      });
+      if (!p) fail(404, "Product missing.");
+      return p;
+    });
+    res.json({ data: product });
+  },
 );
 catalog.delete("/products/:id", allow("admin"), async (req, res) => {
-  await Product.updateOne({ _id: id.parse(req.params.id) }, { active: false });
+  const key = id.parse(req.params.id);
+  await mongoose.connection.transaction(async (session) => {
+    await ensureNoPacks(key, session);
+    await Product.updateOne({ _id: key }, { active: false }, { session });
+  });
   res.sendStatus(204);
 });
 catalog.post("/inventory", allow("warehouse", "admin"), async (req, res) => {
@@ -229,7 +357,7 @@ catalog.post("/inventory", allow("warehouse", "admin"), async (req, res) => {
     .object({
       product: id,
       code: z.string().min(1).max(60),
-      store:z.string().min(1).max(80).default("market"),
+      store: z.string().min(1).max(80).default("market"),
       delta: z.number().int().min(-10000).max(10000),
       expires: z.coerce.date(),
     })
@@ -237,7 +365,8 @@ catalog.post("/inventory", allow("warehouse", "admin"), async (req, res) => {
   if (!(await Product.exists({ _id: v.product })))
     fail(404, "Product missing.");
   await mongoose.connection.transaction(async (session) => {
-    if(!(await Store.exists({code:v.store}).session(session))) fail(404,"Store unavailable.");
+    if (!(await Store.exists({ code: v.store }).session(session)))
+      fail(404, "Store unavailable.");
     const filter: any = { product: v.product, code: v.code, store: v.store };
     if (v.delta < 0) filter.qty = { $gte: -v.delta };
     const batch = await Batch.findOneAndUpdate(

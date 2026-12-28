@@ -1,8 +1,16 @@
+import flow from "../../shared/orderFlow.json";
 import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, get, err, rs, useShop } from "./state";
-import { Form, Field } from "./customer";
+import {
+  api,
+  get,
+  err,
+  rs,
+  useShop,
+  productImageUrl,
+} from "../../frontend/src/state";
+import { Form, Field } from "../../frontend/src/customer";
 export function AdminOrderOperations({
   order: o,
   refresh,
@@ -21,10 +29,16 @@ export function AdminOrderOperations({
     queryFn: () => get("/partners"),
     enabled: assignable,
   });
+  const slots = useQuery<{ _id: string; store: string; label: string }[]>({
+    queryKey: ["slots"],
+    queryFn: () => get("/slots"),
+    enabled: o.status === "DELIVERY_FAILED",
+    refetchInterval: o.status === "DELIVERY_FAILED" ? 30000 : false,
+  });
   const [contact, setContact] = useState<Record<string, string> | null>(null);
-  const next = (
-    { CONFIRMED: "PREPARING", PREPARING: "PACKED" } as Record<string, string>
-  )[o.status];
+  const next = ["CONFIRMED", "PREPARING"].includes(o.status)
+    ? (flow.next as Record<string, string>)[o.status]
+    : undefined;
   async function change(path: string, data?: any) {
     await api.post("/orders/" + o._id + "/" + path, data);
     await refresh();
@@ -34,6 +48,43 @@ export function AdminOrderOperations({
   return (
     <section className="panel">
       <h2>Order management</h2>
+      {o.status === "DELIVERY_FAILED" && (
+        <Form
+          label="Return to dispatch"
+          submit={async (v) => {
+            if (
+              window.confirm(
+                "Confirm that the packed goods are ready for another delivery attempt.",
+              )
+            )
+              await change("retry-delivery", { slot: v.slot || undefined });
+          }}
+        >
+          <label>
+            Retry delivery slot
+            <select
+              name="slot"
+              required={!!o.slotEnd && Date.parse(o.slotEnd) <= Date.now()}
+            >
+              <option value="">
+                {o.slotEnd && Date.parse(o.slotEnd) <= Date.now()
+                  ? "Choose another slot"
+                  : "Keep current slot"}
+              </option>
+              {slots.data
+                ?.filter(
+                  (s) => s.store === (o.store || "market") && s._id !== o.slot,
+                )
+                .map((s) => (
+                  <option key={s._id} value={s._id}>
+                    {s.label}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {slots.error && <p role="alert">{err(slots.error)}</p>}
+        </Form>
+      )}
       {next && (
         <Form
           label={next === "PREPARING" ? "Start preparing" : "Mark packed"}
@@ -92,7 +143,8 @@ export function AdminOrderOperations({
         />
       )}
       {d &&
-        !d.refund &&
+        (!d.refund ||
+          (d.refund === "REJECTED" && o.status === "REFUND_PENDING")) &&
         o.paid &&
         ["DELIVERED", "REFUND_PENDING"].includes(o.status) && (
           <Form
@@ -168,7 +220,14 @@ export function AdminOrderOperations({
             </p>
             {d.products.map((p: any) => (
               <p key={p.sku || p.name}>
-                {p.image && <img src={p.image} width="48" height="48" alt="" />}{" "}
+                {p.image && (
+                  <img
+                    src={productImageUrl(p.image)}
+                    width="48"
+                    height="48"
+                    alt=""
+                  />
+                )}{" "}
                 {p.name} · {p.qty} × {p.unit} at{" "}
                 {rs(p.price, o.currency || "INR")} ·{" "}
                 {rs(p.price * p.qty, o.currency || "INR")} total · SKU{" "}

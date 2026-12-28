@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { get, api, useShop } from "./state";
-import { Form, Field } from "./customer";
+import { get, api, useShop } from "../../frontend/src/state";
+import { Form, Field } from "../../frontend/src/customer";
 export function BannerEditor() {
   const banners = useQuery({
     queryKey: ["banners"],

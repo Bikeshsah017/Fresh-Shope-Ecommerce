@@ -9,7 +9,7 @@ export function Replacements({ order }: { order: any }) {
     queryFn: () => get("/orders/" + order._id + "/substitutions"),
     refetchInterval: 10000,
   });
-  const products = useProducts();
+  const products = useProducts(order.store);
   const staff = ["warehouse", "admin"].includes(user?.role || "");
   if (
     !list.data?.length &&
@@ -85,19 +85,19 @@ export function Replacements({ order }: { order: any }) {
     </section>
   );
 }
-export function Waste() {
-  const products = useProducts();
+export function Waste({ store }: { store: string }) {
+  const products = useProducts(store);
   const list = useQuery({
     queryKey: ["wastage"],
     queryFn: () => get("/wastage"),
   });
   return (
     <details>
-      <summary>Record spoilage or damage</summary>
+      <summary>Record spoilage or damage ({store})</summary>
       <Form
         label="Record stock loss"
         submit={async (v) => {
-          await api.post("/wastage", { ...v, qty: Number(v.qty) });
+          await api.post("/wastage", { ...v, store, qty: Number(v.qty) });
           await list.refetch();
           await products.refetch();
         }}

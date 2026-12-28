@@ -1,9 +1,11 @@
+import flow from "../../shared/orderFlow.json";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
   LayoutDashboard,
+  PackagePlus,
   Receipt,
   MapPin,
   Users,
@@ -35,12 +37,12 @@ import {
   YAxis,
   Tooltip,
 } from "recharts";
-import { api, get, err, rs, useShop } from "./state";
+import { api, get, err, rs, useShop } from "../../frontend/src/state";
 import { Dashboard } from "./staff";
-import { Support, Form, Field } from "./customer";
+import { Support, Form, Field } from "../../frontend/src/customer";
 import { Fleet } from "./OperationsOverview";
-import { Room } from "./room";
-import { AdminTools } from "./Extras";
+import { Room } from "../../frontend/src/room";
+import { AdminTools } from "./AdminTools";
 import "./admin.css";
 const nav = [
   ["Dashboard", LayoutDashboard],
@@ -60,22 +62,7 @@ const nav = [
   ["Settings", Settings],
   ["Audit Logs", History],
 ] as const;
-const states = [
-  "PENDING_PAYMENT",
-  "CONFIRMED",
-  "PREPARING",
-  "PACKED",
-  "PARTNER_ASSIGNED",
-  "PICKED_UP",
-  "OUT_FOR_DELIVERY",
-  "DELIVERED",
-  "DELIVERY_FAILED",
-  "CANCELLED",
-  "PAYMENT_FAILED",
-  "REFUND_PENDING",
-  "REFUNDED",
-];
-const live = states.slice(4, 7);
+const {states,active:live}=flow;
 const when = (v: string) =>
   v
     ? new Date(v).toLocaleString("en-GB", {
@@ -603,6 +590,63 @@ function OrderTable({
     </>
   );
 }
+function CustomerContact({
+  id,
+  maskedEmail,
+}: {
+  id: string;
+  maskedEmail: string;
+}) {
+  const [contact, setContact] = useState<{
+    email: string;
+    addresses: {
+      _id: string;
+      label: string;
+      line: string;
+      city?: string;
+      postcode: string;
+    }[];
+  } | null>(null);
+  if (!contact)
+    return (
+      <>
+        <p>{maskedEmail}</p>
+        <Form
+          label="View contact and delivery addresses"
+          submit={async (v) =>
+            setContact(
+              (
+                await api.post("/admin/customers/" + id + "/contact", {
+                  reason: v.reason,
+                })
+              ).data.data,
+            )
+          }
+        >
+          <Field name="reason" label="Reason for access" minLength={4} />
+        </Form>
+      </>
+    );
+  return (
+    <>
+      <p>{contact.email}</p>
+      <h4>Saved delivery addresses</h4>
+      {contact.addresses.length ? (
+        <ul>
+          {contact.addresses.map((a) => (
+            <li key={a._id}>
+              <b>{a.label}</b>{" "}
+              {[a.line, a.city, a.postcode].filter(Boolean).join(", ")}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No saved delivery addresses.</p>
+      )}
+      <button onClick={() => setContact(null)}>Hide contact details</button>
+    </>
+  );
+}
 function People({
   partner,
   search,
@@ -759,7 +803,11 @@ function People({
           {(u) => (
             <section className="panel">
               <h3>{u.name}</h3>
-              <p>{u.email}</p>
+              <p>
+                {u.restricted ? "Restricted" : "Active"} · Registered{" "}
+                {when(u.createdAt)}
+              </p>
+              <CustomerContact key={u.id} id={u.id} maskedEmail={u.email} />
               <h4>Recent orders</h4>
               <Grid
                 headers={["Order", "Status", "Total"]}
@@ -1010,7 +1058,7 @@ export default function AdminConsole() {
             <summary aria-label="Admin profile">
               <UserRound size={16} /> {user?.name} <ChevronDown size={14} />
             </summary>
-            <Link to="/account">My account</Link>
+            <Link to="/account">Account details</Link>
             <button
               onClick={() =>
                 document
@@ -1036,6 +1084,7 @@ export default function AdminConsole() {
           >
             <h1>{view}</h1>
             {view === "Dashboard" && (
+              <>
               <time>
                 {new Intl.DateTimeFormat("en-GB", {
                   timeZone: "Asia/Kathmandu",
@@ -1046,6 +1095,12 @@ export default function AdminConsole() {
                 }).format(new Date())}{" "}
                 &middot; Kathmandu
               </time>
+              <div className="admin-shortcuts">
+                <button onClick={() => go("Orders")}><Receipt size={16}/>Manage orders</button>
+                <button onClick={() => go("Products")}><PackagePlus size={16}/>Add product</button>
+                <button onClick={() => go("Live Deliveries")}><MapPin size={16}/>Track deliveries</button>
+              </div>
+              </>
             )}
           </div>
           {["Dashboard", "Orders", "Analytics", "Payments"].includes(view) && (
@@ -1068,6 +1123,9 @@ export default function AdminConsole() {
                   onChange={(e) => T(e.target.value)}
                 />
               </label>
+              {(from || to) && (
+                <button type="button" onClick={() => {F(""); T("");}}>Clear dates</button>
+              )}
             </div>
           )}
           {["Dashboard", "Analytics"].includes(view) && (

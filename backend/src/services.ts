@@ -5,8 +5,7 @@ import { Queue, Worker } from "bullmq";
 import nodemailer from "nodemailer";
 import { createAdapter } from "@socket.io/redis-adapter";
 import type { Server } from "socket.io";
-import multer from "multer";
-import { fileTypeFromBuffer } from "file-type";
+import { preparePhoto, storePhoto, productUpload } from "./productPhotos.js";
 import { v2 as cloudinary } from "cloudinary";
 import rateLimit from "express-rate-limit";
 import { auth, allow, fail } from "./auth.js";
@@ -16,6 +15,8 @@ import {
   Order,
   Store,
   Basket,
+  Slot,
+  Batch,
   Product,
   Coupon,
   Notice,
@@ -33,10 +34,31 @@ services.use(auth);
 services.post("/quote", async (req, res) => {
   const coupon = z.string().max(30).default("").parse(req.body.coupon);
   const b = await Basket.findOne({ user: res.locals.user._id });
+  const slot = req.body.slot
+    ? await Slot.findOne({
+        _id: id.parse(req.body.slot),
+        start: { $gt: new Date() },
+        capacity: { $gt: 0 },
+      })
+    : null;
+  if (req.body.slot && !slot) fail(409, "Choose an available delivery slot.");
   let subtotal = 0;
   for (const l of b?.lines || []) {
     const p = await Product.findOne({ _id: l.product, active: true });
     if (!p) fail(409, "Product unavailable.");
+    if (slot) {
+      const batches = await Batch.find({
+        product: p._id,
+        store: slot.store,
+        expires: { $gt: slot.start },
+      }).select("qty");
+      if (batches.reduce((sum, b) => sum + b.qty, 0) < l.qty)
+        fail(
+          409,
+          p.name +
+            " has insufficient stock for this delivery slot. Choose another slot or update your basket.",
+        );
+    }
     subtotal += p.price * l.qty;
   }
   const c = coupon
@@ -59,7 +81,7 @@ services.get(
     });
     if (
       !order ||
-      (!["warehouse", "admin","dispatch"].includes(u.role) &&
+      (!["warehouse", "admin", "dispatch"].includes(u.role) &&
         ![String(order.user), String(order.partner)].includes(String(u._id)))
     )
       fail(403, "Route unavailable.");
@@ -165,13 +187,30 @@ services.get("/payments", async (_req, res) =>
       .sort("-createdAt"),
   }),
 );
-services.get("/refunds", async (_req, res) =>
+services.get("/refunds", async (_req, res) => {
+  const refunds = await Refund.find(
+    res.locals.user.role === "admin" ? {} : { user: res.locals.user._id },
+  )
+    .sort("-createdAt")
+    .lean();
+  const requested = refunds.filter(
+    (r) => r.status === "REQUESTED" && !r.mandatory,
+  );
+  const pending = new Set(
+    (
+      await Order.find({
+        _id: { $in: requested.map((r) => r.order) },
+        status: "REFUND_PENDING",
+      }).distinct("_id")
+    ).map(String),
+  );
   res.json({
-    data: await Refund.find(
-      res.locals.user.role === "admin" ? {} : { user: res.locals.user._id },
-    ).sort("-createdAt"),
-  }),
-);
+    data: refunds.map((r) => ({
+      ...r,
+      mandatory: !!r.mandatory || pending.has(String(r.order)),
+    })),
+  });
+});
 services.patch("/refunds/:id", allow("admin"), async (req, res) => {
   const status = z
     .enum(["APPROVED", "REJECTED", "REFUNDED"])
@@ -216,6 +255,14 @@ services.patch("/refunds/:id", allow("admin"), async (req, res) => {
     if (!refund) fail(409, "Refund unavailable.");
     const o = await Order.findById(refund.order).session(session);
 
+    if (
+      status === "REJECTED" &&
+      (refund.mandatory || o.status === "REFUND_PENDING")
+    )
+      fail(
+        409,
+        "This payment must be refunded. Approve the refund to proceed.",
+      );
     refund.status = status;
     await refund.save({ session });
     if (status !== "REJECTED") {
@@ -301,30 +348,36 @@ services.post("/push", async (req, res) => {
   );
   res.sendStatus(204);
 });
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024, files: 1 },
-});
 services.post(
   "/products/:id/image",
   allow("admin"),
-  upload.single("image"),
+  productUpload,
   async (req, res) => {
     const p = await Product.findById(id.parse(req.params.id));
     if (!p) fail(404, "Product missing.");
     if (!req.file) fail(422, "Image required.");
-    const type = await fileTypeFromBuffer(req.file.buffer);
-    if (!type || !["image/jpeg", "image/png", "image/webp"].includes(type.mime))
-      fail(422, "Unsupported image file.");
-    if (!process.env.CLOUDINARY_API_KEY)
-      fail(503, "Image storage unavailable.");
+    const bytes = await preparePhoto(req.file);
+    if (!process.env.CLOUDINARY_API_KEY) {
+      const image = await mongoose.connection.transaction(async (session) => {
+        const url = await storePhoto(bytes, session);
+        const result = await Product.updateOne(
+          { _id: p._id },
+          { $set: { image: url } },
+          { session },
+        );
+        if (!result.matchedCount) fail(404, "Product missing.");
+        return url;
+      });
+      res.json({ data: image });
+      return;
+    }
     cloudinary.config({
       cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
       api_key: process.env.CLOUDINARY_API_KEY,
       api_secret: process.env.CLOUDINARY_API_SECRET,
     });
     const image = await cloudinary.uploader.upload(
-      "data:" + type.mime + ";base64," + req.file.buffer.toString("base64"),
+      "data:image/webp;base64," + bytes.toString("base64"),
       { folder: "fresh-shope/products", resource_type: "image" },
     );
     p.image = image.secure_url;

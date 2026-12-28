@@ -7,7 +7,7 @@ import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import nodemailer from "nodemailer";
 import { User, Token } from "./models.js";
-import { cfg, prod } from "./config.js";
+import { cfg, origins, prod, staffOrigins } from "./config.js";
 export function fail(status: number, message: string): never {
   throw Object.assign(new Error(message), { status });
 }
@@ -71,7 +71,27 @@ async function issue(
   res: any,
   family = randomBytes(24).toString("hex"),
 ) {
-  if(!u || u.restricted)fail(403,"Account unavailable.");
+  if (!u || u.restricted) fail(403, "Account unavailable.");
+  if (res.locals.staffPortal && u.role === "customer")
+    fail(403, "A staff account is required.");
+  const enterStaff = res.locals.mainSignIn && u.role !== "customer";
+  if (enterStaff && !res.locals.staffOrigin)
+    fail(503, "Staff workspace is not configured.");
+  if (res.locals.storefront && u.role !== "customer" && !enterStaff)
+    fail(401, "Please sign in again.");
+  if (res.locals.mainSignIn) {
+    const previous = ["fresh_session", "fresh_staff_session"];
+    const digests = previous
+      .map((name) => res.req.cookies[name])
+      .filter(Boolean)
+      .map(hash);
+    if (digests.length)
+      await Token.deleteMany({ kind: "session", digest: { $in: digests } });
+    res.clearCookie(
+      enterStaff ? "fresh_session" : "fresh_staff_session",
+      cookie,
+    );
+  }
   const raw = randomBytes(48).toString("base64url");
   await Token.create({
     user: u._id,
@@ -80,7 +100,23 @@ async function issue(
     family,
     expires: new Date(Date.now() + 7 * 86400000),
   });
-  res.cookie("fresh_session", raw, { ...cookie, maxAge: 7 * 86400000 });
+  res.cookie(
+    enterStaff ? "fresh_staff_session" : res.locals.sessionCookie,
+    raw,
+    {
+      ...cookie,
+      maxAge: 7 * 86400000,
+    },
+  );
+  if (enterStaff) {
+    res.set("Cache-Control", "no-store").json({
+      data: {
+        workspace: res.locals.staffOrigin,
+        home: u.role === "admin" ? "/admin" : "/dashboard",
+      },
+    });
+    return;
+  }
   res.json({
     data: {
       user: profile(u),
@@ -124,17 +160,52 @@ async function mailToken(u: any, kind: string) {
     });
   } else fail(503, "Account email is unavailable.");
 }
-const email = z.string().email().max(254).trim().toLowerCase();
+const email = z.string().trim().email().max(254).toLowerCase();
 const password = z.string().min(10).max(128);
 export const accounts = Router();
 accounts.use(
   rateLimit({
-    windowMs: 60000,
+    windowMs:
+      cfg.NODE_ENV === "test" && process.env.BROWSER_FIXTURE === "1"
+        ? 5000
+        : 60000,
     limit: 40,
     standardHeaders: true,
     legacyHeaders: false,
   }),
 );
+function matchingOrigin(candidates: string[], source?: string) {
+  const hostname =
+    source && URL.canParse(source) ? new URL(source).hostname : undefined;
+  return (
+    candidates.find((value) => new URL(value).hostname === hostname) ||
+    candidates[0]
+  );
+}
+accounts.get("/portals", (req, res) => {
+  const source = req.get("origin") || req.get("referer");
+  const storeOrigins = [
+    cfg.CLIENT_URL,
+    ...origins.filter((o) => !staffOrigins.includes(o)),
+  ];
+  res.json({ data: { storefront: matchingOrigin(storeOrigins, source) } });
+});
+accounts.use((req, res, next) => {
+  res.locals.staffPortal = req.path.startsWith("/staff/");
+  const origin = req.get("origin");
+  if (origin && res.locals.staffPortal !== staffOrigins.includes(origin))
+    fail(403, "Use the correct sign-in portal.");
+  res.locals.storefront =
+    !res.locals.staffPortal && req.get("X-Fresh-App") === "storefront";
+  res.locals.mainSignIn =
+    res.locals.storefront &&
+    ["/login", "/google", "/register"].includes(req.path);
+  res.locals.staffOrigin = matchingOrigin(staffOrigins, origin);
+  res.locals.sessionCookie = res.locals.staffPortal
+    ? "fresh_staff_session"
+    : "fresh_session";
+  next();
+});
 accounts.post("/google", async (req, res) => {
   const audience = process.env.GOOGLE_CLIENT_ID;
   if (!audience) fail(503, "Google sign-in unavailable.");
@@ -179,21 +250,21 @@ accounts.post("/login", async (req, res) => {
     fail(401, "Email or password is incorrect.");
   await issue(u, res);
 });
-accounts.post("/refresh", async (req, res) => {
+accounts.post(["/refresh", "/staff/refresh"], async (req, res) => {
   const t = await Token.findOneAndDelete({
-    digest: hash(String(req.cookies.fresh_session || "")),
+    digest: hash(String(req.cookies[res.locals.sessionCookie] || "")),
     kind: "session",
     expires: { $gt: new Date() },
   });
   if (!t) fail(401, "Session expired.");
   await issue(await User.findById(t.user), res, t.family);
 });
-accounts.post("/logout", async (req, res) => {
+accounts.post(["/logout", "/staff/logout"], async (req, res) => {
   await Token.deleteOne({
-    digest: hash(String(req.cookies.fresh_session || "")),
+    digest: hash(String(req.cookies[res.locals.sessionCookie] || "")),
     kind: "session",
   });
-  res.clearCookie("fresh_session", cookie).sendStatus(204);
+  res.clearCookie(res.locals.sessionCookie, cookie).sendStatus(204);
 });
 accounts.post("/forgot", async (req, res) => {
   const u = await User.findOne({ email: email.parse(req.body.email) });

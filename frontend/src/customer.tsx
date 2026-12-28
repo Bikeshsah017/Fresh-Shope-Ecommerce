@@ -1,4 +1,4 @@
-import { AdminOrderOperations } from "./AdminOrderOperations";
+import flow from "../../shared/orderFlow.json";
 import { Replacements } from "./Fulfillment";
 import { Push } from "./Push";
 import { GoogleLogin } from "./GoogleLogin";
@@ -6,9 +6,9 @@ import { Button } from "./components/ui/button";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Minus, ArrowRight, Trash2, Eye, EyeOff } from "lucide-react";
-import { api, get, err, rs, useShop } from "./state";
-import { useProducts } from "./Market";
+import { Plus, Minus, ArrowRight, Trash2, Eye, EyeOff, Truck, MapPin, ReceiptText, CheckCircle2 } from "lucide-react";
+import { api, get, err, rs, useShop, enterWorkspace } from "./state";
+import { useDeliveryStore, useProducts } from "./Market";
 import { Empty, Photo } from "./ui";
 import { Room } from "./room";
 import { Tracking } from "./tracking";
@@ -44,7 +44,7 @@ export function Form({
     }
   }
   return (
-    <form className="form" onSubmit={send}>
+    <form className="form" onSubmit={send} onInput={() => { if (error) E(""); }}>
       {children}
       {error && (
         <p className="error" role="alert">
@@ -87,7 +87,11 @@ export function Field({
 }
 export function AuthPage() {
   const loc = useLocation();
-  const mode = loc.pathname.slice(1),
+  const mode =
+      loc.pathname === "/login" &&
+      new URLSearchParams(loc.search).get("mode") === "signup"
+        ? "register"
+        : loc.pathname.slice(1),
     { login, notify } = useShop(),
     nav = useNavigate();
   const titles: Record<string, string> = {
@@ -98,13 +102,18 @@ export function AuthPage() {
     verify: "Verify your email",
   };
   return (
-    <div className="panel narrow">
+    <section className="auth-layout">
+      <div className="auth-photo" aria-hidden="true" />
+      <div className="auth-fields">
       <img
         className="fresh-shops-logo"
         src="/images/fresh-shops-logo.jpg"
         alt="Fresh Shops"
       />
       <h1>{titles[mode]}</h1>
+      {mode === "login" && <p>Sign in to shop or open your staff workspace.</p>}
+      {mode === "register" && <p>Save your addresses, track orders and reorder favorites.</p>}
+      {mode === "forgot" && <p>Enter your email to request a password reset link.</p>}
       <Form
         key={mode}
         label={mode === "login" ? "Sign in" : titles[mode]}
@@ -114,15 +123,9 @@ export function AuthPage() {
             token: location.hash.slice(1),
           });
           if (["login", "register"].includes(mode)) {
+            if (enterWorkspace(r.data.data)) return;
             await login(r.data.data);
-            nav(
-              loc.state?.from ||
-                (r.data.data.user.role === "admin"
-                  ? "/admin"
-                  : r.data.data.user.role === "customer"
-                    ? "/"
-                    : "/dashboard"),
-            );
+            nav(loc.state?.from || "/");
           } else {
             notify(r.data.data);
             nav("/login");
@@ -139,14 +142,23 @@ export function AuthPage() {
       </Form>
       {mode === "login" && <GoogleLogin />}
       <div className="links">
-        <Link to="/register">Create account</Link>
-        <Link to="/login">Sign in</Link>
-        <Link to="/forgot">Forgot password?</Link>
+        {mode !== "register" && (
+          <Link state={loc.state} to="/login?mode=signup">
+            Create account
+          </Link>
+        )}
+        {mode !== "login" && (
+          <Link state={loc.state} to="/login">
+            Sign in
+          </Link>
+        )}
+        {mode === "login" && <Link to="/forgot">Forgot password?</Link>}
       </div>
-    </div>
+      </div>
+    </section>
   );
 }
-function PasswordField({ signingIn }: { signingIn: boolean }) {
+export function PasswordField({ signingIn }: { signingIn: boolean }) {
   const [visible, setVisible] = useState(false);
   return (
     <div className="password-field">
@@ -169,13 +181,16 @@ function PasswordField({ signingIn }: { signingIn: boolean }) {
           {visible ? <EyeOff size={18} /> : <Eye size={18} />}
         </button>
       </div>
+      {!signingIn && <small>Use at least 10 characters.</small>}
     </div>
   );
 }
+const freeDeliveryMinimum = 79840;
 export function BasketPage({ close }: { close?: () => void }) {
   const { cart, update } = useShop();
   const { data } = useProducts();
   const rows = cart.lines.map((l) => ({
+    id:l.product,
     p: data?.find((x) => x._id === l.product),
     qty: l.qty,
   }));
@@ -183,6 +198,14 @@ export function BasketPage({ close }: { close?: () => void }) {
   return (
     <>
       <h1>Your basket</h1>
+      {data && rows.length > 0 && (
+        <div className="delivery-progress">
+          <div>{total >= freeDeliveryMinimum ? <CheckCircle2 size={19}/> : <Truck size={19}/>}
+            {total >= freeDeliveryMinimum ? "Your basket qualifies for free delivery" : "Add " + rs(freeDeliveryMinimum - total) + " for free delivery"}
+          </div>
+          <progress value={Math.min(freeDeliveryMinimum,total)} max={freeDeliveryMinimum} aria-label="Free delivery progress" />
+        </div>
+      )}
       {!rows.length ? (
         <Empty
           title="Your basket is empty"
@@ -191,8 +214,8 @@ export function BasketPage({ close }: { close?: () => void }) {
       ) : (
         <>
           {rows.map(
-            ({ p, qty }) =>
-              p && (
+            ({ p, qty, id }) =>
+              p ? (
                 <div key={p._id} className="basketline">
                   <div className="thumb">
                     <Photo p={p} />
@@ -213,6 +236,7 @@ export function BasketPage({ close }: { close?: () => void }) {
                     {qty}
                     <button
                       aria-label="Increase quantity"
+                      disabled={qty >= Math.min(p.stock, 99)}
                       onClick={() => void update(p._id, 1)}
                     >
                       <Plus size={13} />
@@ -225,6 +249,11 @@ export function BasketPage({ close }: { close?: () => void }) {
                   >
                     <Trash2 size={15} />
                   </button>
+                </div>
+              ) : data && (
+                <div key={id} className="between">
+                  <span>This item is no longer available.</span>
+                  <button onClick={()=>void update(id,-qty)}>Remove unavailable item</button>
                 </div>
               ),
           )}
@@ -243,11 +272,11 @@ export function BasketPage({ close }: { close?: () => void }) {
   );
 }
 export function Addresses() {
+  const { user, notify } = useShop();
   const list = useQuery({
-    queryKey: ["addresses"],
+    queryKey: ["addresses", user?.id],
     queryFn: () => get("/addresses"),
   });
-  const { notify } = useShop();
   return (
     <div className="panel">
       <h2>Delivery addresses</h2>
@@ -257,8 +286,18 @@ export function Addresses() {
           <button
             aria-label="Delete address"
             onClick={async () => {
-              await api.delete("/addresses/" + a._id);
-              await list.refetch();
+              try {
+                await api.delete("/addresses/" + a._id);
+                const key = "fresh-address:" + user?.id;
+                if (localStorage.getItem(key) === a._id) {
+                  localStorage.removeItem(key);
+                  window.dispatchEvent(new Event("fresh-address-confirmed"));
+                }
+                await list.refetch();
+                notify("Address removed");
+              } catch (e) {
+                notify(err(e));
+              }
             }}
           >
             <Trash2 size={14} />
@@ -294,7 +333,7 @@ type CheckoutAddress = {
   postcode: string;
 };
 export function Checkout() {
-  const { cart, sync, user, notify } = useShop();
+  const { cart, sync, user, notify, savingBasket } = useShop();
   const { data: products } = useProducts();
   const nav = useNavigate();
   const cache = useQueryClient();
@@ -306,8 +345,9 @@ export function Checkout() {
     queryKey: ["slots"],
     queryFn: () => get("/slots"),
     refetchOnMount: "always",
+    refetchInterval: 60_000,
   });
-  const stores = useQuery<{ code: string; postcodes: string[] }[]>({
+  const stores = useQuery<{ code: string; name:string; postcodes: string[] }[]>({
     queryKey: ["stores"],
     queryFn: () => get("/stores"),
   });
@@ -323,11 +363,7 @@ export function Checkout() {
   }, []);
   const [postcode, setPostcode] = useState("");
   const [coupon, setCoupon] = useState("");
-  const quote = useQuery({
-    queryKey: ["quote", user?.id, coupon, cart.lines],
-    queryFn: async () => (await api.post("/quote", { coupon })).data.data,
-    retry: false,
-  });
+  const [slotChoice,setSlotChoice]=useState("");
   const storageKey = "checkout-key:" + user?.id;
   const [key] = useState(
     () => sessionStorage.getItem(storageKey) || crypto.randomUUID(),
@@ -335,7 +371,7 @@ export function Checkout() {
   const areas = stores.data?.flatMap((s) => s.postcodes) || [];
   const saved = addresses.data || [];
   const selected =
-    choice ??
+    (choice === "new" || saved.some(a => a._id === choice) ? choice : undefined) ??
     saved.find(
       (a) =>
         a._id === localStorage.getItem("fresh-address:" + user?.id) &&
@@ -358,20 +394,32 @@ export function Checkout() {
       (serviceCodes.includes(s.store) &&
         (!chosenStore || chosenStore === s.store)),
   );
+  const slot = slotChoice
+    ? availableSlots?.find((s) => s._id === slotChoice)
+    : availableSlots?.[0];
+  const quote = useQuery({
+    queryKey: ["quote", user?.id, coupon, cart.lines,slot?._id],
+    enabled: !savingBasket && !!slot && cart.lines.length > 0,
+    staleTime: 0,
+    queryFn: async () => (await api.post("/quote", { coupon,slot:slot?._id })).data.data,
+    retry: false,
+  });
   const outside =
     deliveryPostcode.length >= 5 &&
     stores.isSuccess &&
     !areas.includes(deliveryPostcode);
   const ready =
+    !savingBasket &&
     addresses.isSuccess &&
     stores.isSuccess &&
     areas.includes(deliveryPostcode) &&
-    !!availableSlots?.length &&
+    !!slot &&
     quote.isSuccess &&
     !quote.isFetching;
   if (!cart.lines.length) return <Empty title="Your basket is empty" />;
   return (
     <>
+      <div className="crumb"><Link to="/cart">Your basket</Link> / Checkout</div>
       <h1>Checkout</h1>
       <Form
         label="Place order"
@@ -398,15 +446,24 @@ export function Checkout() {
                 notes: v.notes,
                 phone: v.phone?.trim() || undefined,
                 substitution: v.substitution,
+                expected: {lines: cart.lines, total: quote.data.total},
                 coupon,
                 key,
               })
             ).data.data;
           } catch (error) {
             void slots.refetch();
+            if (!savingBasket) {
+              await sync().catch(() => notify("Refresh to check your basket."));
+              void cache.invalidateQueries({queryKey:["quote",user?.id]});
+              void cache.invalidateQueries({queryKey:["products"]});
+            }
             throw error;
           }
           sessionStorage.removeItem(storageKey);
+          const addressId=order.address?.addressId || (selected!=="new"?selected:undefined);
+          if(addressId)localStorage.setItem("fresh-address:"+user?.id,addressId);
+          window.dispatchEvent(new Event("fresh-address-confirmed"));
           void cache.invalidateQueries({ queryKey: ["addresses"] });
           void cache.invalidateQueries({ queryKey: ["orders"] });
           nav("/orders/" + order._id, { replace: true });
@@ -417,14 +474,13 @@ export function Checkout() {
       >
         <div className="columns checkout-columns">
           <section className="panel checkout-section">
-            <h2>Delivery address</h2>
+            <h2><MapPin size={21}/>Delivery address</h2>
             {stores.isSuccess && (
-              <p>
-                Delivery postcodes: Kathmandu 30608 (wards 01–32), Lalitpur
-                30802 (01–29), Bhaktapur 30702 (01–10). Enter the city code or
-                append your two-digit ward. Legacy codes 44600, 44700 and 44800
-                are also accepted.
-              </p>
+              <details className="postcode-guide">
+                <summary>Delivery postcodes for Kathmandu Valley</summary>
+                <p>Kathmandu 30608 (wards 01–32), Lalitpur 30802 (01–29), Bhaktapur 30702 (01–10).</p>
+                <p>Enter the city code or append your two-digit ward. We also accept 44600, 44700 and 44800.</p>
+              </details>
             )}
             {addresses.isLoading && <p>Loading saved addresses…</p>}
             {saved.length > 0 && (
@@ -505,13 +561,21 @@ export function Checkout() {
             )}
             {outside && (
               <p className="error" role="alert">
-                This postcode is outside the delivery area. Choose one of the
-                listed postcodes.
+                This postcode is outside the delivery area. Check the postcode guide above.
               </p>
             )}
             <label>
               Delivery slot
-              <select name="slot" required>
+              <select
+                name="slot"
+                required
+                disabled={!availableSlots?.length}
+                value={slot?._id || ""}
+                onChange={(event) => setSlotChoice(event.target.value)}
+              >
+                {!!availableSlots?.length && !slot && (
+                  <option value="" disabled>Choose another delivery slot</option>
+                )}
                 {!availableSlots?.length && (
                   <option value="">
                     {slots.isLoading
@@ -521,14 +585,18 @@ export function Checkout() {
                 )}
                 {availableSlots?.map((s) => (
                   <option key={s._id} value={s._id}>
-                    {s.label}
+                    {s.label} {serviceCodes.length>1&&stores.data?.find(store=>store.code===s.store)?.name}
                   </option>
                 ))}
               </select>
             </label>
-            {slots.isSuccess && !slots.data?.length && (
-              <button type="button" onClick={() => void slots.refetch()}>
-                Check for available slots
+            {slots.isSuccess && !availableSlots?.length && !outside && (
+              <button
+                type="button"
+                disabled={slots.isFetching}
+                onClick={() => void slots.refetch()}
+              >
+                {slots.isFetching ? "Checking delivery slots…" : "Check for available slots"}
               </button>
             )}
             {[addresses, stores, slots].map(
@@ -544,11 +612,12 @@ export function Checkout() {
             )}
           </section>
           <section className="panel checkout-section">
-            <h2>Order summary</h2>
+            <h2><ReceiptText size={21}/>Order summary</h2>
             {cart.lines.map((line) => {
               const p = products?.find((item) => item._id === line.product);
               return (
-                <div className="between" key={line.product}>
+                <div className="between checkout-line" key={line.product}>
+                  {p && <div className="thumb"><Photo p={p} /></div>}
                   <span>
                     {p?.name || "Basket item"} × {line.qty}
                   </span>
@@ -570,7 +639,7 @@ export function Checkout() {
                 {[
                   ["Subtotal", quote.data.subtotal],
                   ["Delivery", quote.data.fee],
-                  ["Discount", -quote.data.discount],
+                  ["Discount", -quote.data.discount || 0],
                   ["Tax", quote.data.tax],
                   ["Total", quote.data.total],
                 ].map(([label, amount]) => (
@@ -581,7 +650,7 @@ export function Checkout() {
                 ))}
               </div>
             )}
-            {quote.isFetching && <small>Updating total…</small>}
+            {(savingBasket || quote.isFetching) && <small>Updating total…</small>}
             {quote.error && (
               <p className="error" role="alert">
                 {err(quote.error)}
@@ -649,7 +718,7 @@ export function Orders({ tracking = false }: { tracking?: boolean }) {
         r.data.map((o: any) => {
           const live =
             tracking &&
-            ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(
+            flow.active.includes(
               o.status,
             );
           return (
@@ -672,7 +741,16 @@ export function Orders({ tracking = false }: { tracking?: boolean }) {
     </>
   );
 }
-export function OrderPage() {
+export function OrderPage({
+  operations: Operations,
+  back = "/orders",
+}: {
+  operations?: React.ComponentType<{
+    order: any;
+    refresh: () => Promise<unknown>;
+  }>;
+  back?: string;
+} = {}) {
   const { id } = useParams();
   const { user, notify, socket, sync } = useShop();
   const r = useQuery({
@@ -693,7 +771,7 @@ export function OrderPage() {
   const o = r.data;
   if (!o || r.isError)
     return <p>{r.error ? err(r.error) : "Loading order…"}</p>;
-  const active = ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"].includes(
+  const active = flow.active.includes(
     o.status,
   );
   async function pay() {
@@ -726,14 +804,18 @@ export function OrderPage() {
   return (
     <>
       <div className="crumb">
-        <Link to={user?.role === "admin" ? "/admin" : "/orders"}>
-          {user?.role === "admin" ? "Admin panel" : "Orders"}
+        <Link to={back}>
+          {back === "/admin"
+            ? "Admin panel"
+            : back === "/dashboard"
+              ? "Staff dashboard"
+              : "Orders"}
         </Link>{" "}
         / Details
       </div>
       <h1>Order #{o._id.slice(-6)}</h1>
-      {user?.role === "admin" && (
-        <AdminOrderOperations
+      {user?.role === "admin" && Operations && (
+        <Operations
           key={o._id + user.id}
           order={o}
           refresh={() => r.refetch()}
@@ -833,9 +915,15 @@ export function OrderPage() {
               <small>{new Date(t.at).toLocaleString()}</small>
             </p>
           ))}
+          {user?.role==="customer"&&o.status==="OUT_FOR_DELIVERY"&&!o.deliveryCode&&
+            <Form label="Get a new delivery code" submit={async()=>{
+              await api.post("/orders/"+id+"/delivery-code");
+              await r.refetch();
+            }}><p>Your previous delivery code expired or was locked.</p></Form>}
+          {o.refundStatus&&<p>Refund · {o.refundStatus.toLowerCase()}</p>}
           {o.deliveryCode && <h3>Delivery code · {o.deliveryCode}</h3>}
           {(user?.role === "customer" || user?.role === "admin") &&
-            ["CONFIRMED", "PENDING_PAYMENT"].includes(o.status) && (
+            flow.cancellable.includes(o.status) && (
               <Form
                 label="Cancel order"
                 submit={async () => {
@@ -853,11 +941,12 @@ export function OrderPage() {
                 }}
               />
             )}
-          {o.status === "DELIVERED" && user?.role === "customer" && (
+          {o.status === "DELIVERED" && !o.refundStatus && user?.role === "customer" && (
             <Form
               label="Request return"
               submit={async (v) => {
                 await api.post("/refunds", { ...v, order: id });
+                await r.refetch();
                 notify("Return request submitted");
               }}
             >
@@ -926,7 +1015,7 @@ export function Support() {
   const { user } = useShop();
   const [room, R] = useState("");
   const list = useQuery({
-    queryKey: ["tickets"],
+    queryKey: ["tickets",user?.id],
     queryFn: () => get("/tickets"),
     refetchInterval: 5000,
   });
@@ -1002,6 +1091,7 @@ export function Support() {
   );
 }
 export function Assistant() {
+  const store = useDeliveryStore();
   const [answer, A] = useState<any>();
   return (
     <section className="panel narrow">
@@ -1009,7 +1099,7 @@ export function Assistant() {
       <p>Find groceries, check your latest order, or ask about delivery.</p>
       <Form
         label="Ask assistant"
-        submit={async (v) => A((await api.post("/assistant", v)).data.data)}
+        submit={async (v) => A((await api.post("/assistant", {...v,store})).data.data)}
       >
         <Field name="question" label="Your question" />
       </Form>
@@ -1074,8 +1164,9 @@ export function Account() {
   );
 }
 export function Notifications() {
+  const { user } = useShop();
   const r = useQuery({
-    queryKey: ["notifications"],
+    queryKey: ["notifications",user?.id],
     queryFn: () => get("/notifications"),
     refetchInterval: 5000,
   });

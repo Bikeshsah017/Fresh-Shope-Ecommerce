@@ -1,10 +1,12 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /market
 COPY package*.json ./
+COPY admin/package.json admin/
 COPY backend/package.json backend/
 COPY frontend/package.json frontend/
 COPY shared/package.json shared/
 RUN npm ci --workspace=backend --include-workspace-root
+COPY shared/orderFlow.json shared/
 COPY backend backend
 RUN npm run build -w backend
 FROM node:24-bookworm-slim

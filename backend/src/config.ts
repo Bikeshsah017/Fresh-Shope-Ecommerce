@@ -19,3 +19,14 @@ export const origins = (cfg.CORS_ALLOWED_ORIGINS || cfg.CLIENT_URL)
   .split(",")
   .map((x) => x.trim());
 export const prod = cfg.NODE_ENV === "production";
+
+export const staffOrigins = (
+  process.env.STAFF_CLIENT_ORIGINS ||
+  (cfg.NODE_ENV === "development"
+    ? "http://localhost:5174,http://127.0.0.1:5174"
+    : "")
+)
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+origins.push(...staffOrigins);

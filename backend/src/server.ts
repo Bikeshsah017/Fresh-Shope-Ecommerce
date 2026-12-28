@@ -38,7 +38,7 @@ app.use(
   helmet({
     referrerPolicy: { policy: "strict-origin-when-cross-origin" },
     contentSecurityPolicy: {
-      directives: { imgSrc: ["'self'", "data:", tileOrigin] },
+      directives: { imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com", tileOrigin] },
     },
   }),
   cors({ origin: origins, credentials: true }),
@@ -60,7 +60,7 @@ app.use((req, res, next) => {
   if (
     !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
     ((!origins.includes(req.headers.origin || "") &&
-      (req.headers.origin || req.cookies.fresh_session)) ||
+      (req.headers.origin || req.cookies.fresh_session || req.cookies.fresh_staff_session)) ||
       req.get("X-Fresh-Request") !== "1")
   ) {
     res.status(403).json({ error: "Request origin or CSRF header rejected." });

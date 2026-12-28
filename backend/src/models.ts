@@ -1,3 +1,4 @@
+import flow from "../../shared/orderFlow.json" with { type: "json" };
 import mongoose, { Schema } from "mongoose";
 const str = { type: String, required: true };
 const ref = { type: Schema.Types.ObjectId, required: true };
@@ -44,6 +45,7 @@ export const Banner = model("Banner", {
   position: { type: Number, unique: true },
   copy: [String],
 });
+export const ProductPhoto = model("ProductPhoto", { bytes: {type:Buffer,required:true} });
 export const Product = model(
   "Product",
   {
@@ -52,6 +54,7 @@ export const Product = model(
     description: str,
     category: str,
     parent: { type: Schema.Types.ObjectId, index: true },
+    packRevision: { type: Number, select: false },
     sku: { ...str, unique: true },
     unit: str,
     price: money,
@@ -168,7 +171,7 @@ export const Order = model(
     total: money,
     method: str,
     paid: Boolean,
-    status: str,
+    status: { ...str, enum: flow.states },
     partner: Schema.Types.ObjectId,
     accepted: Boolean,
     dispatcher: Schema.Types.ObjectId,
@@ -182,6 +185,7 @@ export const Order = model(
     otpSalt: { type: String, select: false },
     otpHash: { type: String, select: false },
     otpExpires: Date,
+    otpRenewedAt: Date,
     attempts: Number,
     gatewayId: String,
     paymentId: String,
@@ -260,6 +264,7 @@ export const Refund = model("Refund", {
   order: { ...ref, unique: true },
   user: ref,
   reason: str,
+  mandatory: Boolean,
   status: str,
 });
 export const Webhook = model("PaymentEvent", {
@@ -269,6 +274,8 @@ export const Call = model("Call", {
   room: str,
   caller: ref,
   recipient: ref,
+  callerSocket:{type:String,select:false},
+  recipientSocket:{type:String,select:false},
   status: str,
   video: Boolean,
   ended: Date,

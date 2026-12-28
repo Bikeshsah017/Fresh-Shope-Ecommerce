@@ -1,19 +1,10 @@
+import { assignCourier } from "./assignment.js";
 import { Router } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { auth, allow, fail } from "./auth.js";
 import { id } from "./catalog.js";
-import {
-  Batch,
-  Product,
-  Slot,
-  Order,
-  Notice,
-  User,
-  Audit,
-  Location,
-  Store,
-} from "./models.js";
+import { Batch, Product, Slot, Order, Notice, Audit } from "./models.js";
 import { visible } from "./orders.js";
 const { Schema } = mongoose;
 export const Replacement = mongoose.model(
@@ -115,7 +106,7 @@ fulfillment.patch("/substitutions/:id", allow("customer"), async (req, res) => {
       const slot = await Slot.findById(o.slot).session(session);
       const batches = await Batch.find({
         product: r.alternative,
-        store: "market",
+        store: o.store || slot.store || "market",
         qty: { $gt: 0 },
         expires: { $gt: new Date(Math.max(Date.now(), +slot.start)) },
       })
@@ -158,7 +149,7 @@ fulfillment.patch("/substitutions/:id", allow("customer"), async (req, res) => {
 });
 fulfillment.post(
   "/orders/:id/auto-assign",
-  allow("admin","dispatch"),
+  allow("admin", "dispatch"),
   async (req, res) => {
     await mongoose.connection.transaction(async (session) => {
       const o = await Order.findOne({
@@ -166,79 +157,7 @@ fulfillment.post(
         status: "PACKED",
       }).session(session);
       if (!o) fail(409, "Order must be packed.");
-      const candidates = await User.find({ role: "delivery", online: true })
-        .sort("_id")
-        .session(session);
-      if (!candidates.length) fail(409, "No partners online.");
-      const load = await Order.aggregate([
-        {
-          $match: {
-            status: {
-              $in: ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"],
-            },
-          },
-        },
-        { $group: { _id: "$partner", n: { $sum: 1 } } },
-      ]).session(session);
-      const counts = new Map(load.map((r) => [String(r._id), r.n]));
-      const storeCode = o.store || "market";
-      const store = await Store.findOne({ code: storeCode }).session(session);
-      const nearby = store?.point
-        ? await Location.aggregate([
-            {
-              $geoNear: {
-                near: store.point,
-                distanceField: "meters",
-                spherical: true,
-                key: "point",
-                query: {
-                  simulated: { $ne: true },
-                  at: { $gte: new Date(Date.now() - 90000) },
-                },
-              },
-            },
-            {
-              $lookup: {
-                from: Order.collection.name,
-                localField: "order",
-                foreignField: "_id",
-                as: "delivery",
-              },
-            },
-            { $unwind: "$delivery" },
-            {
-              $match: {
-                "delivery.status": {
-                  $in: ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"],
-                },
-                $expr: { $eq: ["$partner", "$delivery.partner"] },
-              },
-            },
-            { $group: { _id: "$partner", distance: { $min: "$meters" } } },
-          ])
-        : [];
-      const distances = new Map(nearby.map((r) => [String(r._id), r.distance]));
-      const eligible = candidates.filter(
-        (p) =>
-          (!p.deliveryStores?.length || p.deliveryStores.includes(storeCode)) &&
-          (counts.get(String(p._id)) || 0) < (p.deliveryCapacity ?? 3),
-      );
-      if (!eligible.length)
-        fail(409, "No available partner has capacity for this store.");
-      eligible.sort(
-        (a, b) =>
-          (counts.get(String(a._id)) || 0) - (counts.get(String(b._id)) || 0) ||
-          (distances.get(String(a._id)) ?? Infinity) -
-            (distances.get(String(b._id)) ?? Infinity),
-      );
-      o.partner = eligible[0]._id;
-      await User.updateOne(
-        { _id: o.partner },
-        { $inc: { assignmentVersion: 1 } },
-        { session },
-      );
-      o.trackingStartedAt = new Date();
-      o.dispatcher = res.locals.user._id;
+      await assignCourier(o, res.locals.user._id, session);
       o.status = "PARTNER_ASSIGNED";
       o.timeline.push({
         status: o.status,
@@ -263,6 +182,7 @@ fulfillment.post("/wastage", allow("warehouse", "admin"), async (req, res) => {
       product: id,
       code: z.string().min(1).max(60),
       qty: z.number().int().positive(),
+      store: z.string().min(1).max(80).default("market"),
       reason: z.enum(["Expired", "Spoilage", "Damaged"]),
     })
     .parse(req.body);
@@ -271,7 +191,7 @@ fulfillment.post("/wastage", allow("warehouse", "admin"), async (req, res) => {
       {
         product: v.product,
         code: v.code,
-        store: "market",
+        store: v.store,
         qty: { $gte: v.qty },
       },
       { $inc: { qty: -v.qty } },

@@ -1,3 +1,5 @@
+import flow from "../../shared/orderFlow.json" with { type: "json" };
+import { assignCourier } from "./assignment.js";
 import { Replacement } from "./fulfillment.js";
 import { Router } from "express";
 import mongoose, { type ClientSession } from "mongoose";
@@ -5,7 +7,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { cfg, prod } from "./config.js";
 import { auth, allow, fail } from "./auth.js";
-import { addressSchema, id } from "./catalog.js";
+import { addressSchema, id, lines } from "./catalog.js";
 import {
   Order,
   Batch,
@@ -21,7 +23,7 @@ import {
   Webhook,
   Location,
 } from "./models.js";
-export const active = ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"];
+export const active = flow.active;
 export function visible(u: any) {
   return u.role === "admin" || u.role === "warehouse"
     ? {}
@@ -60,6 +62,24 @@ async function change(
   actor: any,
   session: ClientSession,
 ) {
+  if (status === "REFUND_PENDING") {
+    const reason =
+      o.status === "CONFIRMED"
+        ? "Paid order cancelled"
+        : "Payment captured after cancellation or expiry";
+    await Refund.updateOne(
+      { order: o._id },
+      {
+        $setOnInsert: {
+          user: o.user,
+          reason,
+          status: "REQUESTED",
+          mandatory: true,
+        },
+      },
+      { upsert: true, session },
+    );
+  }
   o.status = status;
   if (active.includes(status) && !o.trackingStartedAt)
     o.trackingStartedAt = new Date();
@@ -148,6 +168,14 @@ export async function captured(pay: any, event: string) {
     )
       fail(409, "Payment could not be matched.");
     if (!o.paid) {
+      if (
+        o.status === "PENDING_PAYMENT" &&
+        o.reserveUntil &&
+        o.reserveUntil <= Date.now()
+      ) {
+        await release(o, session);
+        await change(o, "PAYMENT_FAILED", o.user, session);
+      }
       o.paid = true;
       o.paidAt = new Date();
       o.paymentId = pay.id;
@@ -219,6 +247,7 @@ sales.post("/orders", allow("customer"), async (req, res) => {
   const v = z
     .object({
       key: z.string().uuid(),
+      expected: z.object({ lines, total: z.number().int().nonnegative() }).optional(),
       address: z.union([id, addressSchema]),
       slot: id,
       method: z.enum(["COD", "SIMULATED", "RAZORPAY"]),
@@ -262,6 +291,12 @@ sales.post("/orders", allow("customer"), async (req, res) => {
       if (!addr || !store) fail(422, "Address is outside our delivery area.");
       const b = await Basket.findOne({ user }).session(session);
       if (!b?.lines.length) fail(400, "Your basket is empty.");
+      if (v.expected) {
+        const quantities = new Map(v.expected.lines.map(line => [line.product, line.qty]));
+        if (quantities.size !== b.lines.length ||
+            b.lines.some((line: {product:unknown; qty:number}) => quantities.get(String(line.product)) !== line.qty))
+          fail(409, "Your basket changed. Review your items before placing the order.");
+      }
       const slot = await Slot.findOneAndUpdate(
         {
           _id: v.slot,
@@ -320,8 +355,14 @@ sales.post("/orders", allow("customer"), async (req, res) => {
           }).session(session)
         : null;
       if (v.coupon && !coupon) fail(422, "Coupon is invalid for this basket.");
+      const calculated = totals(subtotal, coupon?.percent || 0, cfg.TAX_BPS);
+      if (v.expected && calculated.total !== v.expected.total)
+        fail(409, "Your total changed. Review the new total before placing the order.");
       const status = v.method === "RAZORPAY" ? "PENDING_PAYMENT" : "CONFIRMED";
-      if (addr.isNew) await addr.save({ session });
+      if (!addr.store) {
+        addr.store = store.code;
+      }
+      if (addr.isNew || addr.isModified("store")) await addr.save({ session });
       const [o] = await Order.create(
         [
           {
@@ -331,6 +372,7 @@ sales.post("/orders", allow("customer"), async (req, res) => {
             user,
             items,
             address: {
+              addressId: addr._id,
               location: addr.location,
               city: addr.city,
               landmark: addr.landmark,
@@ -344,7 +386,7 @@ sales.post("/orders", allow("customer"), async (req, res) => {
             pickupLocation: store.point,
             slotEnd: new Date(slot.start.getTime() + 3 * 3600000),
             slotLabel: slot.label,
-            ...totals(subtotal, coupon?.percent || 0, cfg.TAX_BPS),
+            ...calculated,
             status,
             paid: v.method === "SIMULATED",
             paidAt: v.method === "SIMULATED" ? new Date() : undefined,
@@ -385,6 +427,14 @@ sales.get("/orders/:id", async (req, res) => {
   if (!o) fail(404, "Order unavailable.");
   const result = o.toObject();
   delete result.otpSalt;
+  if (
+    o.paid &&
+    ["DELIVERED", "REFUND_PENDING", "REFUNDED"].includes(o.status)
+  ) {
+    result.refundStatus = (
+      await Refund.findOne({ order: o._id }).select("status")
+    )?.status;
+  }
   if (u.role === "customer" && active.includes(o.status) && o.partner)
     result.partnerName = (await User.findById(o.partner).select("name"))?.name;
   if (u.role === "admin") {
@@ -402,6 +452,8 @@ sales.get("/orders/:id", async (req, res) => {
   if (
     String(o.user) === String(u._id) &&
     o.status === "OUT_FOR_DELIVERY" &&
+    (o.attempts ?? 0) < 5 &&
+    o.otpSalt &&
     o.otpExpires > Date.now()
   )
     result.deliveryCode = otp(o);
@@ -415,6 +467,116 @@ function otp(o: any) {
     ) % 1000000,
   ).padStart(6, "0");
 }
+function issueDeliveryCode(o: any) {
+  const oldCode = o.otpSalt ? otp(o) : null;
+  do {
+    o.otpSalt = randomBytes(16).toString("hex");
+  } while (otp(o) === oldCode);
+  o.otpHash = hmac(otp(o), cfg.JWT_ACCESS_SECRET);
+  o.attempts = 0;
+  o.otpExpires = new Date(Date.now() + 3600000);
+}
+
+sales.post("/orders/:id/delivery-code", allow("customer"), async (req, res) => {
+  await mongoose.connection.transaction(async (session) => {
+    const o = await Order.findOne({
+      _id: id.parse(req.params.id),
+      user: res.locals.user._id,
+      status: "OUT_FOR_DELIVERY",
+    })
+      .select("+otpSalt +otpHash")
+      .session(session);
+    if (!o) fail(404, "Delivery unavailable.");
+    if (
+      (o.attempts ?? 0) < 5 &&
+      o.otpSalt &&
+      o.otpHash &&
+      o.otpExpires > Date.now()
+    )
+      fail(409, "Your delivery code is still valid.");
+    if (o.otpRenewedAt && Date.now() - o.otpRenewedAt.getTime() < 60000)
+      fail(429, "Wait a minute before requesting another code.");
+    issueDeliveryCode(o);
+    o.otpRenewedAt = new Date();
+    await o.save({ session });
+    await Notice.create(
+      [{ user: o.partner, text: "The customer has a new delivery code." }],
+      { session },
+    );
+  });
+  res.sendStatus(204);
+});
+
+sales.post("/orders/:id/retry-delivery", allow("admin"), async (req, res) => {
+  const retrySlot = id.optional().parse(req.body?.slot);
+  await mongoose.connection.transaction(async (session) => {
+    const o = await Order.findOne({
+      _id: id.parse(req.params.id),
+      status: "DELIVERY_FAILED",
+    }).session(session);
+    if (!o) fail(409, "Only failed deliveries can be returned to dispatch.");
+    // A second attempt reuses the packed goods. Only a reschedule moves capacity.
+    if (retrySlot && retrySlot !== String(o.slot)) {
+      const slot = await Slot.findOneAndUpdate(
+        {
+          _id: retrySlot,
+          store: o.store || "market",
+          start: { $gt: new Date() },
+          capacity: { $gt: 0 },
+        },
+        { $inc: { capacity: -1 } },
+        { new: true, session },
+      );
+      if (!slot) fail(409, "Choose an available slot for this store.");
+      const substitutes = await Replacement.find({
+        order: o._id,
+        status: "ACCEPTED",
+      }).session(session);
+      const batches = o.items.flatMap((item: any) => {
+        const replacement = substitutes.find(
+          (r) => String(r.original) === String(item.product),
+        );
+        return (replacement || item).allocations.map((a: any) => a.batch);
+      });
+      const count = await Batch.countDocuments({
+        _id: { $in: batches },
+        expires: { $gt: slot.start },
+      }).session(session);
+      if (count !== new Set(batches.map(String)).size)
+        fail(
+          409,
+          "The packed stock expires before that slot. Choose an earlier slot.",
+        );
+      await Slot.updateOne(
+        { _id: o.slot },
+        { $inc: { capacity: 1 } },
+        { session },
+      );
+      o.slot = slot._id;
+      o.slotLabel = slot.label;
+      o.slotEnd = new Date(+slot.start + 3 * 3600000);
+    } else if (o.slotEnd && o.slotEnd <= Date.now())
+      fail(409, "The original delivery window has ended. Select another slot.");
+
+    o.partner = undefined;
+    o.accepted = false;
+    o.dispatcher = undefined;
+    o.estimatedArrival = undefined;
+    o.distanceRemaining = undefined;
+    o.lastLocationUpdate = undefined;
+    o.trackingStartedAt = undefined;
+    o.trackingCompletedAt = undefined;
+    o.otpHash = undefined;
+    o.otpSalt = undefined;
+    o.otpExpires = undefined;
+    o.otpRenewedAt = undefined;
+    o.attempts = 0;
+    await Location.deleteOne({ order: o._id }, { session });
+    await change(o, "PACKED", res.locals.user._id, session);
+  });
+  res.sendStatus(204);
+});
+
 sales.post("/orders/:id/status", async (req, res) => {
   const { status, partner, code, expectedPartner } = z
     .object({
@@ -452,30 +614,25 @@ sales.post("/orders/:id/status", async (req, res) => {
     )
       fail(409, "Assignment changed. Refresh the order.");
     const staff = ["admin", "warehouse"].includes(u.role);
+    const next = (flow.next as Record<string, string>)[o.status];
     const valid =
-      (status === "PREPARING" && staff && o.status === "CONFIRMED") ||
-      (status === "PACKED" && staff && o.status === "PREPARING") ||
+      (staff && next === status && ["PREPARING", "PACKED"].includes(status)) ||
       (status === "PARTNER_ASSIGNED" &&
         ["admin", "dispatch"].includes(u.role) &&
-        (o.status === "PACKED" ||
+        (next === status ||
           (o.status === "PARTNER_ASSIGNED" &&
             expectedPartner === String(o.partner) &&
             String(o.partner) !== partner))) ||
-      (status === "PICKED_UP" &&
-        u.role === "delivery" &&
-        o.status === "PARTNER_ASSIGNED") ||
-      (status === "OUT_FOR_DELIVERY" &&
-        u.role === "delivery" &&
-        o.status === "PICKED_UP") ||
-      (status === "DELIVERED" &&
-        u.role === "delivery" &&
-        o.status === "OUT_FOR_DELIVERY") ||
+      (u.role === "delivery" &&
+        next === status &&
+        active.includes(o.status) &&
+        (status !== "PICKED_UP" || o.accepted === true)) ||
       (status === "DELIVERY_FAILED" &&
         u.role === "delivery" &&
         active.includes(o.status)) ||
       (status === "CANCELLED" &&
         ["admin", "customer"].includes(u.role) &&
-        ["CONFIRMED", "PENDING_PAYMENT"].includes(o.status));
+        flow.cancellable.includes(o.status));
     if (!valid) fail(409, "Transition is unavailable.");
     if (
       status === "PACKED" &&
@@ -486,40 +643,24 @@ sales.post("/orders/:id/status", async (req, res) => {
       fail(409, "Awaiting a substitution decision.");
     if (status === "PACKED") o.packer = u._id;
     if (status === "PARTNER_ASSIGNED") {
-      if (
-        !partner ||
-        !(await User.exists({
-          _id: partner,
-          role: "delivery",
-          online: true,
-        }).session(session))
-      )
-        fail(409, "Partner unavailable.");
-      if (o.partner) {
-        await Location.deleteOne({ order: o._id }, { session });
-        o.estimatedArrival = undefined;
-        o.distanceRemaining = undefined;
-        o.lastLocationUpdate = undefined;
-      }
-      o.accepted = false;
-      o.partner = partner;
-      o.dispatcher = u._id;
+      if (!partner) fail(422, "Select a delivery partner.");
+      await assignCourier(o, u._id, session, partner);
       await Notice.create(
         [{ user: partner, text: "A delivery has been assigned to you." }],
         { session },
       );
     }
-    if (status === "OUT_FOR_DELIVERY") {
-      o.otpSalt = randomBytes(16).toString("hex");
-      o.otpHash = hmac(otp(o), cfg.JWT_ACCESS_SECRET);
-      o.attempts = 0;
-      o.otpExpires = new Date(Date.now() + 3600000);
-    }
+    if (status === "OUT_FOR_DELIVERY") issueDeliveryCode(o);
     if (status === "DELIVERED") {
-      if (o.attempts >= 5 || o.otpExpires < Date.now())
+      if (
+        !o.otpHash ||
+        !o.otpExpires ||
+        o.attempts >= 5 ||
+        o.otpExpires <= Date.now()
+      )
         fail(409, "Delivery code expired or locked.");
       if (!code || !matches(o.otpHash, hmac(code, cfg.JWT_ACCESS_SECRET))) {
-        o.attempts++;
+        o.attempts = (o.attempts ?? 0) + 1;
         await o.save({ session });
         return true;
       }

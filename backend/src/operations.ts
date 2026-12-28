@@ -1,10 +1,12 @@
 import { reportingNpr } from "./nepal.js";
 import { blocked } from "./management.js";
+import mongoose from "mongoose";
 import { Router } from "express";
 import { z } from "zod";
 import { auth, allow, fail, profile } from "./auth.js";
 import {
   User,
+  Token,
   Ticket,
   Order,
   Product,
@@ -282,7 +284,8 @@ ops.get("/tracking/:id", async (req, res) => {
   }
   res.json({ data: await Location.findOne({ order: o._id }) });
 });
-ops.get("/analytics", allow("admin", "warehouse"), async (_req, res) => {
+ops.get("/analytics", allow("admin", "warehouse"), async (req, res) => {
+  const store=z.string().min(1).max(80).default("market").parse(req.query.store);
   const [sales, customers, orders, deliveries, items, refunds] =
     await Promise.all([
       Order.aggregate([
@@ -298,7 +301,7 @@ ops.get("/analytics", allow("admin", "warehouse"), async (_req, res) => {
       User.countDocuments({ role: "customer" }),
       Order.countDocuments(),
       Order.countDocuments({ status: { $in: active } }),
-      stockRows(await Product.find({ active: true })),
+      stockRows(await Product.find({ active: true }),store),
       Refund.countDocuments({ status: "REQUESTED" }),
     ]);
   res.json({
@@ -311,28 +314,63 @@ ops.get("/analytics", allow("admin", "warehouse"), async (_req, res) => {
       revenue: sales.reduce((a, r) => a + r.value, 0),
       refunds,
       expiring: await Batch.countDocuments({
+        store,
         qty: { $gt: 0 },
         expires: { $lte: new Date(Date.now() + 3 * 86400000) },
       }),
     },
   });
 });
-ops.get("/staff", allow("admin"), async (_req, res) =>
-  res.json({ data: (await User.find().limit(100)).map(u=>({...profile(u),email:u.email?u.email[0]+"***@"+u.email.split("@").pop():""})) }),
-);
+ops.get("/staff", allow("admin"), async (req, res) => {
+  const { q, page } = z.object({
+    q: z.string().trim().max(254).default(""),
+    page: z.coerce.number().int().min(1).max(100000).default(1),
+  }).parse(req.query);
+  const match = q ? {
+    $or: [
+      { email: q.toLowerCase() },
+      { name: { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" } },
+    ],
+  } : {};
+  const limit = 100;
+  const rows = await User.find(match).sort({name: 1, _id: 1})
+    .skip((page - 1) * limit).limit(limit + 1);
+  res.json({
+    data: rows.slice(0, limit).map(u => ({
+      ...profile(u),
+      email: u.email ? u.email[0] + "***@" + u.email.split("@").pop() : "",
+    })),
+    meta: {page, hasMore: rows.length > limit},
+  });
+});
 ops.patch("/staff/:id", allow("admin"), async (req, res) => {
-  const role = z
-    .enum(["customer", "admin", "warehouse", "dispatch","support", "delivery"])
-    .parse(req.body.role);
-  const target = id.parse(req.params.id);
+  const roles = z.enum(["customer", "admin", "warehouse", "dispatch", "support", "delivery"]);
+  const { role, previousRole } = z.object({role:roles,previousRole:roles.optional()}).parse(req.body);
+  const target = id.parse(req.params.id).toLowerCase();
   if (target === String(res.locals.user._id))
     fail(409, "Use another administrator to update this account.");
-  await User.findByIdAndUpdate(target, { role });
-  await Audit.create({
-    actor: res.locals.user._id,
-    target,
-    action: "Role changed to " + role,
+  const changed = await mongoose.connection.transaction(async session => {
+    const account = await User.findById(target).session(session);
+    if (!account) fail(404, "Account unavailable.");
+    if (previousRole && previousRole !== account.role)
+      fail(409, "This role has changed. Refresh the account list and try again.");
+    if (account.role === role) return false;
+    if (account.role === "delivery" &&
+      await Order.exists({partner: target, status: {$in:active}}).session(session))
+      fail(409, "Reassign or finish this partner's active deliveries first.");
+    const previous = account.role;
+    account.role = role;
+    if (previous === "delivery" || role === "delivery") account.online = false;
+    await account.save({session});
+    await Token.deleteMany({user: target, kind:"session"}, {session});
+    await Audit.create([{
+      actor: res.locals.user._id,
+      target,
+      action: "Role changed from " + previous + " to " + role,
+    }], {session});
+    return true;
   });
+  if (changed) req.app.get("deliverySocket")?.in("user:" + target).disconnectSockets(true);
   res.sendStatus(204);
 });
 ops.post("/assistant", async (req, res) => {
@@ -353,7 +391,8 @@ ops.post("/assistant", async (req, res) => {
     });
     return;
   }
-  const products = await stockRows(await Product.find({ active: true }));
+  const store = z.string().min(1).max(80).default("market").parse(req.body.store);
+  const products = await stockRows(await Product.find({ active: true }), store);
   const words = q
     .toLowerCase()
     .split(/\W+/)

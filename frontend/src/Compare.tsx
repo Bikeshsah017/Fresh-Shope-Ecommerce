@@ -3,16 +3,18 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { actions, prefs, usePrefs } from "./preferences";
 import { Card, Empty } from "./ui";
-import { useProducts } from "./Market";
+import { useProducts, useDeliveryStore } from "./Market";
 import { api, get, rs, useShop } from "./state";
 import { Form, Field } from "./customer";
 import type { Product } from "@fresh/contracts";
 export function ProductOptions({ product }: { product: Product }) {
   const { compare } = usePrefs(),
     { user, notify } = useShop();
+  const store = useDeliveryStore();
   const variants = useQuery<Product[]>({
-    queryKey: ["variants", product._id],
-    queryFn: () => get("/variants/" + product._id),
+    queryKey: ["variants", product._id, store],
+    queryFn: () =>
+      get("/variants/" + product._id + "?store=" + encodeURIComponent(store)),
   });
   const reviews = useQuery({
     queryKey: ["reviews", product._id],
@@ -21,13 +23,13 @@ export function ProductOptions({ product }: { product: Product }) {
   useEffect(() => {
     prefs.dispatch(actions.view(product._id));
     const t = document.title;
-    document.title = product.name + " · Fresh Shope";
+    document.title = product.name + " · Fresh Shops";
     return () => {
       document.title = t;
     };
   }, [product._id, product.name]);
   return (
-    <section className="panel">
+    <section className="panel product-options">
       <div className="links">
         {variants.data?.map((v) => (
           <Link to={"/product/" + v.slug} key={v._id}>

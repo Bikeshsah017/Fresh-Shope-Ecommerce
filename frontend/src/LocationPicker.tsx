@@ -157,7 +157,6 @@ export function LocationPicker({
   }
   function remember(a: any) {
     localStorage.setItem("fresh-address:" + user!.id, a._id);
-    window.dispatchEvent(new Event("fresh-address-confirmed"));
     confirm(a.city || a.label);
   }
   if (!user)

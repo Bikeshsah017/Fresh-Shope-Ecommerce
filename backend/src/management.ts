@@ -1,3 +1,4 @@
+import flow from "../../shared/orderFlow.json" with { type: "json" };
 import { postcodePattern, reportingNpr } from "./nepal.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -32,15 +33,54 @@ export async function blocked(room: string) {
 }
 export const manage = Router();
 manage.use(auth);
-manage.post("/conversations/:room/block", async (req, res) => {
-  const { membership } = await import("./operations.js");
+async function participants(room: string, user: any) {
+  const { members } = await import("./operations.js");
+  const list = await members(room);
+  if (!list.includes(String(user._id))) fail(403, "Conversation unavailable.");
+  return list;
+}
+manage.get("/conversations/:room/block", async (req, res) => {
   const room = String(req.params.room);
-  await membership(room, res.locals.user);
+  await participants(room, res.locals.user);
+  const blocks = await Block.find({ room }).select("user");
+  res.json({
+    data: {
+      blocked: blocks.length > 0,
+      mine: blocks.some(
+        (block) => String(block.user) === String(res.locals.user._id),
+      ),
+    },
+  });
+});
+manage.post("/conversations/:room/block", async (req, res) => {
+  const room = String(req.params.room);
+  const list = await participants(room, res.locals.user);
   await Block.updateOne(
     { room, user: res.locals.user._id },
     { $setOnInsert: { room } },
     { upsert: true },
   );
+  await Call.updateMany(
+    { room, status: { $in: ["ringing", "active"] } },
+    { status: "ended", ended: new Date() },
+  );
+  for (const peer of list)
+    req.app
+      .get("deliverySocket")
+      .to("user:" + peer)
+      .emit("room:access", { room });
+  res.sendStatus(204);
+});
+manage.delete("/conversations/:room/block", async (req, res) => {
+  const room = String(req.params.room);
+  const list = await participants(room, res.locals.user);
+  const result = await Block.deleteOne({ room, user: res.locals.user._id });
+  if (!result.deletedCount) fail(403, "You can only remove your own block.");
+  for (const peer of list)
+    req.app
+      .get("deliverySocket")
+      .to("user:" + peer)
+      .emit("room:access", { room });
   res.sendStatus(204);
 });
 manage.post("/conversations/:room/report", async (req, res) => {
@@ -63,7 +103,7 @@ manage.get("/conversations/unread", async (_req, res) => {
   const [orders, tickets] = await Promise.all([
     Order.find({
       $or: [{ user }, { partner: user }],
-      status: { $in: ["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"] },
+      status: { $in: flow.active },
     }).select("_id"),
     Ticket.find({ $or: [{ user }, { agent: user }], status: "OPEN" }).select(
       "_id",
@@ -118,6 +158,7 @@ manage.post("/orders/:id/assignment", allow("delivery"), async (req, res) => {
       _id: id.parse(req.params.id),
       partner: res.locals.user._id,
       status: "PARTNER_ASSIGNED",
+      accepted: { $ne: true },
     }).session(session);
     if (!o) fail(409, "Assignment unavailable.");
     if (!accept) {

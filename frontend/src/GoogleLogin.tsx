@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
-import { api, err, useShop } from "./state";
+import { useLocation, useNavigate } from "react-router-dom";
+import { api, err, useShop, enterWorkspace } from "./state";
 export function GoogleLogin() {
   const ref = useRef<HTMLDivElement>(null),
     { login, notify } = useShop(),
-    nav = useNavigate();
+    nav = useNavigate(),
+    loc = useLocation();
   useEffect(() => {
     const client_id = import.meta.env.VITE_GOOGLE_CLIENT_ID;
     if (!client_id) return;
@@ -16,11 +17,12 @@ export function GoogleLogin() {
         client_id,
         callback: async (v: any) => {
           try {
-            await login(
-              (await api.post("/auth/google", { credential: v.credential }))
-                .data.data,
-            );
-            nav("/");
+            const result = (
+              await api.post("/auth/google", { credential: v.credential })
+            ).data.data;
+            if (enterWorkspace(result)) return;
+            await login(result);
+            nav(loc.state?.from || "/");
           } catch (e) {
             notify(err(e));
           }

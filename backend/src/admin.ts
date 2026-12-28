@@ -1,3 +1,4 @@
+import flow from "../../shared/orderFlow.json" with { type: "json" };
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import mongoose from "mongoose";
@@ -10,6 +11,7 @@ import { active, captured, gateway } from "./orders.js";
 import { reportingNpr } from "./nepal.js";
 import {
   Order,
+  Address,
   Product,
   User,
   Batch,
@@ -67,19 +69,7 @@ const lookup = (field: string, name: string) => ({
     as: name,
   },
 });
-const orderStatuses = [
-  "PENDING_PAYMENT",
-  "CONFIRMED",
-  "PREPARING",
-  "PACKED",
-  ...active,
-  "DELIVERED",
-  "CANCELLED",
-  "PAYMENT_FAILED",
-  "DELIVERY_FAILED",
-  "REFUND_PENDING",
-  "REFUNDED",
-] as const;
+const orderStatuses = flow.states as [string, ...string[]];
 const ordersQuery = z.object({
   page,
   q: z.string().trim().max(100).default(""),
@@ -502,6 +492,26 @@ administration.get(["/customers", "/delivery-partners"], async (req, res) => {
     },
   });
 });
+administration.post("/customers/:id/contact", async (req, res) => {
+  const reason = z.string().trim().min(4).max(180).parse(req.body.reason);
+  const customer = await User.findOne({
+    _id: id.parse(req.params.id),
+    role: "customer",
+  }).select("email");
+  if (!customer) fail(404, "Customer unavailable.");
+  const addresses = await Address.find({ user: customer._id })
+    .select("label line city postcode")
+    .sort("-updatedAt")
+    .lean();
+  await Audit.create({
+    actor: res.locals.user._id,
+    target: String(customer._id),
+    action: "Customer contact viewed: " + reason,
+  });
+  res
+    .set("Cache-Control", "no-store")
+    .json({ data: { email: customer.email, addresses } });
+});
 administration.get("/customers/:id", async (req, res) => {
   const user = await User.findOne({
     _id: id.parse(req.params.id),
@@ -618,7 +628,7 @@ administration.get("/orders/:id", async (req, res) => {
       stockRows(
         await Product.find({
           _id: { $in: o.items.map((i: any) => i.product) },
-        }),
+        }),o.store,
       ),
       Refund.findOne({ order: o._id }).select("status"),
       Store.findOne({ code: o.store || "market" }).select("name point"),
@@ -742,10 +752,14 @@ administration.post("/orders/:id/refund", async (req, res) => {
       status: { $in: ["DELIVERED", "REFUND_PENDING"] },
     }).session(session);
     if (!o) fail(409, "Order is ineligible.");
-    await Refund.create(
-      [{ order: o._id, user: o.user, reason, status: "REQUESTED" }],
-      { session },
-    );
+    if(o.status==="REFUND_PENDING"){
+      // Older paid cancellations could be left without an actionable refund.
+      await Refund.findOneAndUpdate({order:o._id,status:"REJECTED"},
+        {$set:{user:o.user,reason,status:"REQUESTED",mandatory:true}},
+        {upsert:true,session});
+    }else{
+      await Refund.create([{order:o._id,user:o.user,reason,status:"REQUESTED"}],{session});
+    }
     await Audit.create(
       [
         {

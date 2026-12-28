@@ -85,20 +85,6 @@ header {
   width: min(1300px, 91%);
   margin: auto;
 }
-.announcement {
-  height: 31px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  background: #174b32;
-  color: #eff5e8;
-  font-size: 11px;
-  letter-spacing: 0.03em;
-}
-.announcement b {
-  font-weight: 400;
-}
 .top {
   display: flex;
   gap: clamp(12px, 2vw, 32px);
@@ -272,57 +258,12 @@ header {
   height: 3px;
   background: #547b42;
 }
-.allcat {
-  padding-right: 26px;
-}
-.allcat:after {
-  content: "";
-  height: 20px;
-  width: 1px;
-  position: absolute;
-  right: 0;
-  background: var(--line);
-}
 .wishlink {
   margin-left: auto;
 }
 main.wrap {
   min-height: 60vh;
   padding-bottom: 52px;
-}
-.hero {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  min-height: clamp(355px, 31vw, 440px);
-  margin-top: clamp(16px, 2vw, 30px);
-  border-radius: 24px;
-  background:
-    radial-gradient(ellipse at 25% 125%, #376448, transparent 60%), #173f32;
-  display: flex;
-  align-items: center;
-  color: #fff9e9;
-}
-.heroimage {
-  position: absolute;
-  inset: 0 0 0 48%;
-  border-radius: 38% 0 0 0 / 78% 0 0 0;
-  z-index: -1;
-  background: url("/images/harvest.webp") center 52% / cover no-repeat;
-}
-.heroimage.slide1 {
-  background-image: url("/images/bread.webp");
-  background-size: contain;
-  background-color: white;
-}
-.heroimage.slide2 {
-  background-image: url("/images/almonds.webp");
-  background-size: contain;
-  background-color: white;
-}
-.herocopy {
-  width: 48%;
-  padding: 34px 0 38px clamp(24px, 4vw, 64px);
 }
 .eyebrow,
 .overline {
@@ -334,73 +275,12 @@ main.wrap {
 .eyebrow {
   color: #d8e9a1;
 }
-.hero .primary {
-  background: #deedaa;
-  color: #163d30;
-  border-radius: 100px;
-}
-.hero h1 {
-  font-family: Georgia, "Times New Roman", serif;
-  letter-spacing: -0.057em;
-  font-weight: 500;
-  font-size: clamp(50px, 5.3vw, 82px);
-  line-height: 0.97;
-  margin: 14px 0;
-}
-.hero h1 em {
-  color: #d8e9a1;
-}
-.hero p {
-  color: #edf2df;
-  font-size: 14px;
-  max-width: 350px;
-  margin: 12px 0 20px;
-}
+
 .primary {
   padding: 12px 19px;
   font-size: 13px;
   font-weight: 600;
   justify-content: center;
-}
-.slidecontrols {
-  color: #234936;
-  position: absolute;
-  bottom: 17px;
-  right: 18px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: #fff8e9e8;
-  padding: 4px;
-  border-radius: 22px;
-  font-size: 10px;
-  letter-spacing: 0.1em;
-}
-.slidecontrols button {
-  padding: 4px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  background: transparent;
-}
-.perks {
-  display: flex;
-  align-items: center;
-  justify-content: space-evenly;
-  gap: 12px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--muted);
-}
-.perks span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.perks svg {
-  width: 17px;
-  color: #517c42;
 }
 .sectiontitle {
   display: flex;
@@ -424,43 +304,9 @@ main.wrap {
   color: #758254;
   font-size: 9px;
 }
-.departments {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 12px;
-}
-.departments a {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 13px 3px;
-  background: var(--paper);
-  font-size: 12px;
-  font-weight: 600;
-  transition: transform 0.15s;
-}
 .departments a:hover,
 .product:hover {
   transform: translateY(-2px);
-}
-.departments img {
-  width: 84%;
-  height: 84%;
-  object-fit: contain;
-  mix-blend-mode: multiply;
-}
-.departments span {
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  width: clamp(50px, 5.5vw, 74px);
-  height: clamp(50px, 5.5vw, 74px);
-  border-radius: 50%;
-  color: #506143;
 }
 .products {
   display: grid;
@@ -909,12 +755,6 @@ html[data-theme="dark"] {
   .location {
     display: none;
   }
-  .departments {
-    gap: 6px;
-  }
-  .departments a {
-    font-size: 11px;
-  }
   .navbar {
     gap: 20px;
   }
@@ -924,17 +764,10 @@ html[data-theme="dark"] {
   .brand {
     font-size: 25px;
   }
-  .hero {
-    min-height: 310px;
-  }
 }
 @media (max-width: 680px) {
   .wrap {
     width: 92%;
-  }
-  .announcement b,
-  .announcement span {
-    display: none;
   }
   .top {
     min-height: auto;
@@ -969,73 +802,6 @@ html[data-theme="dark"] {
     white-space: nowrap;
     height: 39px;
     font-size: 11px;
-  }
-  .allcat {
-    padding-right: 12px;
-  }
-  .navbar .wishlink {
-    display: none;
-  }
-  .hero {
-    display: block;
-    padding-bottom: 142px;
-    border-radius: 17px;
-  }
-  .herocopy {
-    width: 100%;
-    padding: 22px;
-  }
-  .heroimage {
-    inset: auto 0 0;
-    height: 142px;
-    border-radius: 22% 0 0 0 / 44% 0 0 0;
-    background-position: center 52%;
-  }
-  .hero h1 {
-    font-size: clamp(42px, 9vw, 56px);
-  }
-  .hero p {
-    font-size: 13px;
-    max-width: 370px;
-    margin: 8px 0 14px;
-  }
-  .eyebrow {
-    font-size: 8px;
-  }
-  .hero .primary {
-    padding: 10px 12px;
-    font-size: 12px;
-  }
-  .slidecontrols {
-    bottom: 10px;
-    right: 9px;
-  }
-  .perks {
-    font-size: 9px;
-    align-items: flex-start;
-  }
-  .perks span {
-    flex: 1;
-    text-align: center;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .departments {
-    grid-template-columns: repeat(4, 1fr);
-    gap: 8px;
-  }
-  .departments a {
-    padding: 9px 2px;
-  }
-  .departments span {
-    width: 39px;
-    height: 39px;
-  }
-  .departments svg {
-    width: 24px;
-  }
-  .sectiontitle {
-    margin: 23px 0 12px;
   }
   .products {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1222,27 +988,6 @@ html[data-theme="dark"] {
     height: 185px;
   }
 }
-.service-links {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: clamp(8px, 2vw, 28px);
-  padding: 5px 0;
-}
-.service-links a {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 34px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.service-links a.active,
-.service-links a:hover {
-  color: var(--green);
-  text-decoration: underline;
-}
 .contact-details {
   margin: 24px 0;
 }
@@ -1257,17 +1002,6 @@ html[data-theme="dark"] {
   font-weight: 600;
   text-decoration: underline;
 }
-@media (max-width: 680px) {
-  .service-links {
-    justify-content: space-between;
-    gap: 4px;
-  }
-  .service-links a {
-    font-size: 12px;
-    min-height: 38px;
-  }
-}
-
 /* Render a low-contrast street grid until the first tile arrives. */
 .address-map:not(:has(.leaflet-tile-loaded)), .tracking-panel .map:not(:has(.leaflet-tile-loaded)) {
   background-color: var(--soft);

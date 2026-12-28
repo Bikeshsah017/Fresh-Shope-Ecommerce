@@ -18,7 +18,6 @@ import {
 import {
   MapPin,
   Phone,
-  Shield,
   ChevronDown,
   Search,
   UserRound,
@@ -39,7 +38,9 @@ import "@fontsource/inter/600.css";
 import "@fontsource/poppins/600.css";
 import "@fontsource/poppins/700.css";
 import "./style.css";
-import { Provider, useShop, get } from "./state";
+import "./storefront.css";
+import { CategoryMenu } from "./CategoryMenu";
+import { Provider, useShop, get, productImageUrl } from "./state";
 import { Home, Shop, Detail } from "./Market";
 import type { Product } from "@fresh/contracts";
 import { LocationPicker } from "./LocationPicker";
@@ -58,60 +59,60 @@ import {
   Notifications,
   Addresses,
 } from "./customer";
-import { lazy, Suspense } from "react";
-const AdminConsole = lazy(() => import("./AdminConsole"));
-const Dashboard = lazy(() =>
-  import("./staff").then((m) => ({ default: m.Dashboard })),
-);
 import { Empty } from "./ui";
 const client = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 10000 } },
 });
-function Gate({
-  children,
-  staff = false,
-  admin = false,
-}: {
-  children: ReactNode;
-  staff?: boolean;
-  admin?: boolean;
-}) {
+function Gate({ children }: { children: ReactNode }) {
   const { user, ready } = useShop();
   if (!ready) return <p>Loading account…</p>;
   if (!user)
     return (
       <Navigate
         to="/login"
-        state={{ from: window.location.pathname }}
+        state={{ from: window.location.pathname + window.location.search + window.location.hash }}
         replace
       />
     );
-  if (admin && user.role !== "admin")
-    return (
-      <section className="panel narrow">
-        <h1>Admin panel</h1>
-        <p>
-          This account has the {user.role} role. Sign out from your account and
-          sign in with a Fresh Shops administrator account to view all orders
-          and courier locations.
-        </p>
-        <Link className="primary" to="/account">
-          Open my account
-        </Link>
-      </section>
-    );
-  if (staff && user.role === "customer")
-    return <Navigate to="/unauthorized" replace />;
   return children;
+}
+function StaffBookmark() {
+  const url =
+    import.meta.env.VITE_ADMIN_URL ||
+    (import.meta.env.DEV
+      ? location.protocol + "//" + location.hostname + ":5174"
+      : "");
+  useEffect(() => {
+    if (url) {
+      const destination = new URL(url);
+      destination.pathname = location.pathname.startsWith("/dashboard")
+        ? "/dashboard"
+        : "/admin";
+      destination.search = location.search;
+      location.replace(destination.href);
+    }
+  }, [url]);
+  return (
+    <section className="panel narrow">
+      <h1>Staff portal moved</h1>
+      <p>
+        {url
+          ? "Opening the staff portal…"
+          : "Use your organization's staff portal address."}
+      </p>
+      <Link to="/">Return to shop</Link>
+    </section>
+  );
 }
 function Brand() {
   return (
-    <Link to="/" className="brand">
-      <img
-        className="fresh-shops-logo"
-        src="/images/fresh-shops-logo.jpg"
-        alt="Fresh Shops"
-      />
+    <Link to="/" className="brand" aria-label="Fresh Shops home">
+      <span className="brand-symbol">
+        <img src="/images/fresh-shops-logo.jpg" alt="" />
+      </span>
+      <span>
+        Fresh<span>Shops</span>
+      </span>
     </Link>
   );
 }
@@ -119,8 +120,6 @@ function Frame() {
   const { user, cart, message } = useShop(),
     nav = useNavigate(),
     location = useLocation();
-  const adminView =
-    location.pathname.replace(/\/$/, "") === "/admin" && user?.role === "admin";
   const routeQuery = new URLSearchParams(location.search).get("q") || "";
   const [q, Q] = useState(routeQuery),
     [focused, F] = useState(false),
@@ -167,140 +166,139 @@ function Frame() {
   const n = cart.lines.reduce((a, l) => a + l.qty, 0);
   return (
     <>
-      {adminView ? (
-        <div className="operations-bar">
+      <div className="market-strip">
+        <div className="wrap">
+          <span>
+            <Truck size={16} />
+            Free delivery from <strong>रु 798.40</strong>
+          </span>
+          <nav className="service-links" aria-label="Store services">
+            <NavLink to="/track">
+              <MapPin size={15} />
+              Track order
+            </NavLink>
+            <NavLink to="/contact">
+              <Phone size={15} />
+              Contact us
+            </NavLink>
+          </nav>
+        </div>
+      </div>
+      <header>
+        <div className="top wrap">
           <Brand />
-          <span>Administration</span>
-          <Link to="/">
-            View storefront <ArrowRight size={15} />
+          <button
+            className="location"
+            aria-label={"Delivering to " + zone + ". Choose delivery location"}
+            onClick={() => P(true)}
+          >
+            <MapPin size={20} />
+            <span>
+              <small>Delivering to</small>
+              <b>{zone}</b>
+            </span>
+            <ChevronDown size={13} />
+          </button>
+          <form
+            className="search global"
+            role="search"
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) F(false);
+            }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              search(q);
+            }}
+          >
+            <button
+              className="submit-search"
+              type="submit"
+              aria-label="Search products"
+            >
+              <Search size={19} />
+            </button>
+            <input
+              aria-label="Search groceries"
+              placeholder="Search fresh groceries…"
+              value={q}
+              onFocus={() => F(true)}
+              maxLength={80}
+              onChange={(e) => {
+                Q(e.target.value);
+                F(true);
+              }}
+            />
+            {q && (
+              <button
+                type="button"
+                className="clear-search"
+                aria-label="Clear search"
+                onClick={(event) => {
+                  Q("");
+                  event.currentTarget.form?.querySelector("input")?.focus();
+                }}
+              >
+                <X size={16} />
+              </button>
+            )}
+            <VoiceSearch onResult={search} />
+            {focused && term && !suggestions.data?.length && (
+              <div className="suggest search-feedback" role="status">
+                {suggestions.isFetching
+                  ? "Searching…"
+                  : suggestions.error
+                    ? "Suggestions unavailable. Press Enter to search."
+                    : "No matches. Try another product."}
+              </div>
+            )}
+            {focused && term && !!suggestions.data?.length && (
+              <div className="suggest">
+                {suggestions.data.map((p) => (
+                  <Link
+                    key={p._id}
+                    to={"/product/" + p.slug}
+                    onClick={() => F(false)}
+                  >
+                    {p.image && <img src={productImageUrl(p.image)} alt="" />}
+                    <span>
+                      {p.name}
+                      <small>{p.category}</small>
+                    </span>
+                    <ArrowRight size={13} />
+                  </Link>
+                ))}
+              </div>
+            )}
+          </form>
+          <Link className="accountlink" to={user ? "/account" : "/login"}>
+            <UserRound size={19} />
+            <span>{user ? user.name.split(" ")[0] : "Sign in"}</span>
           </Link>
-          <button aria-label="Switch color theme" onClick={() => K(!dark)}>
-            {dark ? <Sun size={17} /> : <Moon size={17} />}
+          <button className="cartbutton" onClick={() => D(true)}>
+            <ShoppingBasket size={18} />
+            <span>My basket</span>
+            <b>{n}</b>
           </button>
         </div>
-      ) : (
-        <>
-          <div className="announcement">
-            <Truck size={14} /> Free delivery on orders over रु 798.40{" "}
-            <span>·</span> <b>Freshness Delivered to Your Doorstep.</b>
-          </div>
-          <header>
-            <div className="top wrap">
-              <Brand />
-              <button
-                className="location"
-                aria-label={
-                  "Delivering to " + zone + ". Choose delivery location"
-                }
-                onClick={() => P(true)}
-              >
-                <MapPin size={20} />
-                <span>
-                  <small>Delivering to</small>
-                  <b>{zone}</b>
-                </span>
-                <ChevronDown size={13} />
-              </button>
-              <form
-                className="search global"
-                role="search"
-                onBlur={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget)) F(false);
-                }}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  search(q);
-                }}
-              >
-                <button
-                  className="submit-search"
-                  type="submit"
-                  aria-label="Search products"
-                >
-                  <Search size={19} />
-                </button>
-                <input
-                  aria-label="Search groceries"
-                  placeholder="Search fruits, vegetables, groceries…"
-                  value={q}
-                  onFocus={() => F(true)}
-                  maxLength={80}
-                  onChange={(e) => {
-                    Q(e.target.value);
-                    F(true);
-                  }}
-                />
-                <VoiceSearch onResult={search} />
-                {focused && term && !!suggestions.data?.length && (
-                  <div className="suggest">
-                    {suggestions.data.map((p) => (
-                      <Link
-                        key={p._id}
-                        to={"/product/" + p.slug}
-                        onClick={() => F(false)}
-                      >
-                        {p.image && <img src={p.image} alt="" />}
-                        <span>
-                          {p.name}
-                          <small>{p.category}</small>
-                        </span>
-                        <ArrowRight size={13} />
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </form>
-              <Link className="accountlink" to={user ? "/account" : "/login"}>
-                <UserRound size={19} />
-                {user ? user.name.split(" ")[0] : "Sign in"}
-              </Link>
-              <button className="cartbutton" onClick={() => D(true)}>
-                <ShoppingBasket size={18} />
-                <span>My basket</span>
-                <b>{n}</b>
-              </button>
-            </div>
-            <div className="navborder">
-              <nav className="wrap navbar">
-                <Link className="allcat" to="/shop">
-                  <LayoutGrid size={16} />
-                  All categories
-                </Link>
-                <NavLink end to="/">
-                  Fresh Market
-                </NavLink>
-                <NavLink to="/shop">Shop all</NavLink>
-                <NavLink to="/offers">
-                  <Tag size={15} />
-                  Offers
-                </NavLink>
-                <Link to="/orders">My orders</Link>
-                {user && !["customer", "admin"].includes(user.role) && (
-                  <Link to="/dashboard">Dashboard</Link>
-                )}
-                <Link className="wishlink" to="/wishlist">
-                  <Heart size={16} /> Wishlist
-                </Link>
-              </nav>
-            </div>
-            <nav className="service-links wrap" aria-label="Store services">
-              <NavLink to="/track">
-                <MapPin size={15} />
-                Track order
-              </NavLink>
-              <NavLink to="/contact">
-                <Phone size={15} />
-                Contact us
-              </NavLink>
-              <NavLink to="/admin">
-                <Shield size={15} />
-                Admin panel
-              </NavLink>
-            </nav>
-          </header>
-        </>
-      )}
-      <main className={adminView ? "operations-wrap" : "wrap"}>
+        <div className="navborder">
+          <nav className="wrap navbar">
+            <CategoryMenu />
+            <NavLink end to="/">
+              Fresh Market
+            </NavLink>
+            <NavLink to="/shop">Shop all</NavLink>
+            <NavLink to="/offers">
+              <Tag size={15} />
+              Offers
+            </NavLink>
+            <NavLink to="/orders">My orders</NavLink>
+            <NavLink className="wishlink" to="/wishlist">
+              <Heart size={16} /> Wishlist
+            </NavLink>
+          </nav>
+        </div>
+      </header>
+      <main className="wrap">
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/shop" element={<Shop />} />
@@ -309,7 +307,11 @@ function Frame() {
           <Route path="/product/:slug" element={<Detail />} />
           <Route path="/compare" element={<Compared />} />
           <Route path="/cart" element={<BasketPage />} />
-          {["login", "register", "forgot", "reset", "verify"].map((p) => (
+          <Route
+            path="/register"
+            element={<Navigate replace to="/login?mode=signup" />}
+          />
+          {["login", "forgot", "reset", "verify"].map((p) => (
             <Route key={p} path={"/" + p} element={<AuthPage />} />
           ))}
           {Object.entries({
@@ -333,26 +335,8 @@ function Frame() {
               </Gate>
             }
           />
-          <Route
-            path="/admin"
-            element={
-              <Gate admin>
-                <Suspense fallback={<p>Loading admin panel...</p>}>
-                  <AdminConsole />
-                </Suspense>
-              </Gate>
-            }
-          />
-          <Route
-            path="/dashboard"
-            element={
-              <Gate staff>
-                <Suspense fallback={<p>Loading dashboard…</p>}>
-                  <Dashboard />
-                </Suspense>
-              </Gate>
-            }
-          />
+          <Route path="/admin/*" element={<StaffBookmark />} />
+          <Route path="/dashboard" element={<StaffBookmark />} />
           {["about", "faq", "contact", "privacy", "terms"].map((p) => (
             <Route key={p} path={"/" + p} element={<Info page={p} />} />
           ))}
@@ -363,56 +347,45 @@ function Frame() {
           <Route path="*" element={<Empty title="Page not found" />} />
         </Routes>
       </main>
-      {!adminView && (
-        <>
-          <footer>
-            <div className="wrap">
-              <div>
-                <Brand />
-                <p>Freshness Delivered to Your Doorstep.</p>
-              </div>
-              <div className="footlinks">
-                {[
-                  "about",
-                  "faq",
-                  "contact",
-                  "privacy",
-                  "terms",
-                  "assistant",
-                ].map((p) => (
-                  <Link to={"/" + p} key={p}>
-                    {p}
-                  </Link>
-                ))}
-                <button
-                  onClick={() => K(!dark)}
-                  aria-label="Switch color theme"
-                >
-                  {dark ? <Sun size={17} /> : <Moon size={17} />}
-                </button>
-              </div>
-            </div>
-          </footer>
-          <div className="mobilebar">
-            <Link to="/">
-              <House />
-              Market
-            </Link>
-            <Link to="/shop">
-              <LayoutGrid />
-              Shop
-            </Link>
-            <Link to="/wishlist">
-              <Heart />
-              Wishlist
-            </Link>
-            <button onClick={() => D(true)}>
-              <ShoppingBasket />
-              Basket ({n})
+
+      <footer>
+        <div className="wrap">
+          <div>
+            <Brand />
+            <p>Freshness Delivered to Your Doorstep.</p>
+          </div>
+          <div className="footlinks">
+            {["about", "faq", "contact", "privacy", "terms", "assistant"].map(
+              (p) => (
+                <Link to={"/" + p} key={p}>
+                  {p}
+                </Link>
+              ),
+            )}
+            <button onClick={() => K(!dark)} aria-label="Switch color theme">
+              {dark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
           </div>
-        </>
-      )}
+        </div>
+      </footer>
+      <div className="mobilebar">
+        <NavLink to="/">
+          <House />
+          Market
+        </NavLink>
+        <NavLink to="/shop">
+          <LayoutGrid />
+          Shop
+        </NavLink>
+        <NavLink to="/wishlist">
+          <Heart />
+          Wishlist
+        </NavLink>
+        <button onClick={() => D(true)}>
+          <ShoppingBasket />
+          Basket ({n})
+        </button>
+      </div>
       {message && (
         <div role="status" className="toast">
           <Leaf size={16} />
@@ -452,6 +425,7 @@ function Frame() {
                 confirm={(name) => {
                   Z(name);
                   localStorage.setItem("fresh-zone-np", name);
+                  window.dispatchEvent(new Event("fresh-address-confirmed"));
                   P(false);
                 }}
               />

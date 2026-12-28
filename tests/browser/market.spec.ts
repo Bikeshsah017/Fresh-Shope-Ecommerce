@@ -111,12 +111,41 @@ async function creds(role: string) {
 }
 async function login(p: Page, role: string) {
   const v = await creds(role);
-  await p.goto("/login");
+  await p.goto("http://127.0.0.1:4063/login");
   await p.getByLabel("Email address").fill(v.email);
   await p.getByLabel("Password", { exact: true }).fill(v.password);
   await p.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(p).not.toHaveURL(/\/login$/);
 }
+test("one login routes each role and public sign-up stays in the shop", async ({
+  page,
+}) => {
+  await page.goto("http://127.0.0.1:4064/admin");
+  await expect(page).toHaveURL(/4063[/]login/);
+  await page.getByRole("link", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/4063[/]login[?]mode=signup/);
+  await expect(page.getByLabel("Full name")).toBeVisible();
+  await expect(page.getByRole("combobox")).toHaveCount(0);
+  for (const [role, title] of [
+    ["admin", "Dashboard"],
+    ["warehouse", "Warehouse"],
+    ["dispatch", "Delivery management"],
+    ["support", "Customer support"],
+    ["delivery", "Delivery partner"],
+  ]) {
+    await login(page, role);
+    await expect(page).toHaveURL(
+      role === "admin" ? /4064[/]admin$/ : /4064[/]dashboard$/,
+    );
+    await expect(
+      page.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+  }
+  await login(page, "customer");
+  await expect(page).toHaveURL(/4063[/]$/);
+  await page.goto("http://127.0.0.1:4064/admin");
+  await expect(page).toHaveURL(/4063[/]login/);
+});
 test("responsive storefront, search, guest basket merge and COD checkout", async ({
   page,
 }) => {
@@ -131,6 +160,9 @@ test("responsive storefront, search, guest basket merge and COD checkout", async
     .click();
   await page.getByRole("button", { name: /My basket/ }).click();
   await expect(page.getByRole("dialog")).toContainText("Gala Apples");
+  await expect(
+    page.getByRole("progressbar", { name: "Free delivery progress" }),
+  ).toHaveAttribute("max", "79840");
   await page.getByLabel("Close dialog").click();
   await login(page, "customer");
   await page.goto("/checkout");
@@ -142,10 +174,19 @@ test("responsive storefront, search, guest basket merge and COD checkout", async
   await expect(
     page.getByRole("button", { name: "Place order" }),
   ).toBeDisabled();
-  await page.getByLabel("Postcode", { exact: true }).fill("3060801");
+  await page.getByLabel("Postcode", { exact: true }).fill("30802");
+  const delivery = page.getByRole("combobox", { name: "Delivery slot" });
+  await expect(delivery).toBeEnabled();
+  await expect(delivery.locator("option:checked")).toContainText("9 AM");
+  await expect(page.getByRole("button", { name: "Place order" })).toBeEnabled();
+  if (process.env.CHECKOUT_PREVIEW)
+    await page.screenshot({
+      path: process.env.CHECKOUT_PREVIEW,
+      fullPage: true,
+    });
   await page.getByRole("button", { name: "Place order" }).click();
   await expect(page.getByRole("heading", { name: "CONFIRMED" })).toBeVisible();
-  await expect(page.getByText("12 Test Market Street, 3060801")).toBeVisible();
+  await expect(page.getByText("12 Test Market Street, 30802")).toBeVisible();
   await page.getByRole("button", { name: "Add these items to basket" }).click();
   await page
     .getByRole("status")
@@ -262,7 +303,18 @@ test("two browsers exchange chat, GPS and WebRTC media", async ({
     const cp = await c.newPage(),
       dp = await d.newPage();
     await Promise.all([login(cp, "customer"), login(dp, "delivery")]);
-    await Promise.all([cp.goto("/track"), dp.goto("/dashboard")]);
+    // Wait for the staff session to finish rotating before navigating again.
+    await expect(
+      dp.getByRole("heading", { name: "Delivery partner", exact: true }),
+    ).toBeVisible();
+    await expect(
+      dp.getByRole("button", { name: "Confirm pickup" }),
+    ).toHaveCount(0);
+    await dp.getByRole("button", { name: "Respond to assignment" }).click();
+    await expect(
+      dp.getByRole("button", { name: "Confirm pickup" }),
+    ).toBeVisible();
+    await cp.goto("/track");
     await Promise.all([
       cp.getByRole("link", { name: new RegExp(o._id.slice(-6)) }).click(),
       dp.getByRole("link", { name: new RegExp(o._id.slice(-6)) }).click(),
@@ -294,7 +346,7 @@ test("two browsers exchange chat, GPS and WebRTC media", async ({
     });
     await cp
       .locator(
-        ".leaflet-tile-loaded, #delivery-map p:has-text('tiles are unavailable')",
+        ".leaflet-tile-loaded, #delivery-map p:has-text('tiles unavailable')",
       )
       .first()
       .waitFor({ timeout: 30000 });
@@ -319,22 +371,18 @@ test("two browsers exchange chat, GPS and WebRTC media", async ({
     await dp.getByLabel("Start video call").click();
     await expect(cp.getByText("Incoming video call")).toBeVisible();
     await cp.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect
-      .poll(() =>
-        cp
-          .locator("video")
-          .first()
-          .evaluate((v: HTMLVideoElement) => v.readyState),
-      )
-      .toBeGreaterThanOrEqual(2);
-    await expect
-      .poll(() =>
-        dp
-          .locator("video")
-          .first()
-          .evaluate((v: HTMLVideoElement) => v.readyState),
-      )
-      .toBeGreaterThanOrEqual(2);
+    // Media negotiation can take longer than an ordinary UI assertion.
+    await Promise.all(
+      [cp, dp].map(async (participant) => {
+        const remote = participant.locator("video").first();
+        await expect
+          .poll(() => remote.evaluate((v: HTMLVideoElement) => v.readyState), {
+            timeout: 20000,
+            message: "Remote video should receive a playable frame",
+          })
+          .toBeGreaterThanOrEqual(2);
+      }),
+    );
     await dp.getByLabel("End call").click();
     await expect(cp.getByLabel("End call")).toBeHidden();
     await call("POST", "/orders/" + o._id + "/status", delivery.access, {
@@ -393,4 +441,251 @@ test("mobile GPS picker saves a confirmed pin and supports manual entry after de
   } finally {
     await c.close();
   }
+});
+
+test("admin creates and replaces a product photo visible to shoppers", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await login(page, "admin");
+  await page.getByRole("button", { name: "Add product", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Products", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
+  const form = page.locator("form.catalog-form");
+  await form.getByLabel("Product name").fill("Orchard photo sample");
+  await form.getByLabel("SKU", { exact: true }).fill("SAMPLE-PHOTO");
+  await form.getByLabel("Category", { exact: true }).fill("Fresh Fruits");
+  await form.getByLabel("Description").fill("Crisp apples from the orchard");
+  await form.getByLabel("Pack unit").fill("1 kg");
+  await form.getByLabel("Selling price", { exact: false }).fill("125.50");
+  await form
+    .getByLabel("Product photo", { exact: true })
+    .setInputFiles("frontend/public/images/apples.webp");
+  await expect(form.getByAltText("Product photo preview")).toBeVisible();
+  await form.getByLabel("Add opening stock").check();
+  if (process.env.EDITOR_PREVIEW)
+    await page.screenshot({ path: process.env.EDITOR_PREVIEW, fullPage: true });
+  await form.getByLabel("Number of packs").fill("12");
+  await form.getByLabel("Batch code").fill("orchard");
+  await form
+    .getByLabel("Batch expiry")
+    .fill(new Date(Date.now() + 8640000000).toISOString().slice(0, 10));
+  await form.getByRole("button", { name: "Create product" }).click();
+  await expect(
+    form.getByRole("heading", { name: "Edit product" }),
+  ).toBeVisible();
+  const shopper = await browser.newContext({ baseURL });
+  try {
+    const shop = await shopper.newPage();
+    await shop.goto("/shop?q=Orchard%20photo%20sample");
+    const card = shop
+      .getByRole("article")
+      .filter({ hasText: "Orchard photo sample" });
+    const img = card.getByRole("img", { name: "Orchard photo sample" });
+    await expect
+      .poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth))
+      .toBeGreaterThan(0);
+    await expect(
+      card.getByRole("button", { name: "Add", exact: true }),
+    ).toBeEnabled();
+    const first = await img.getAttribute("src");
+    await form
+      .getByLabel("Product photo", { exact: true })
+      .setInputFiles("frontend/public/images/green-grapes.webp");
+    await form.getByRole("button", { name: "Save product changes" }).click();
+    await expect(form.getByAltText("Product photo preview")).toHaveAttribute(
+      "src",
+      /product-photos/,
+    );
+    await shop.goto("/product/orchard-photo-sample");
+    const changed = shop
+      .getByRole("img", { name: "Orchard photo sample", exact: true })
+      .first();
+    await expect(changed).not.toHaveAttribute("src", first!);
+    await expect
+      .poll(() => changed.evaluate((i: HTMLImageElement) => i.naturalWidth))
+      .toBeGreaterThan(0);
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Archive SKU" }).click();
+    await expect(form).toHaveCount(0);
+    await page.getByRole("button", { name: "Archived products" }).click();
+    await page
+      .getByLabel("Choose product")
+      .selectOption({ label: "Orchard photo sample · 1 kg · SAMPLE-PHOTO" });
+    await form
+      .getByLabel("Pack variant of")
+      .selectOption({ label: "Organic Spinach" });
+    await form.getByRole("button", { name: "Restore product" }).click();
+    await expect(
+      form.getByRole("button", { name: "Save product changes" }),
+    ).toBeVisible();
+    await form.getByLabel("Pack variant of").selectOption({ value: "" });
+    await form.getByRole("button", { name: "Save product changes" }).click();
+    await expect
+      .poll(async () =>
+        (
+          await (await shop.request.get("/api/v1/products?q=Orchard")).json()
+        ).data.some((p: any) => p.sku === "SAMPLE-PHOTO" && p.stock === 12),
+      )
+      .toBe(true);
+  } finally {
+    await shopper.close();
+  }
+});
+
+test("narrow screens support banners, category shortcuts and clearing filters", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Next banner" }).click();
+  await expect(page.getByRole("link", { name: "Shop bakery" })).toBeVisible();
+  await page.getByRole("button", { name: "Previous banner" }).click();
+  await expect(
+    page.getByRole("link", { name: "Shop the harvest" }),
+  ).toBeVisible();
+  const menu = page.locator(".category-menu");
+  await menu.locator("summary").click();
+  await page.keyboard.press("Escape");
+  await expect(menu).not.toHaveAttribute("open");
+  await menu.locator("summary").click();
+  await menu.getByRole("link", { name: "Fresh Juices" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Fresh Juices", exact: true }),
+  ).toBeVisible();
+  await expect(menu).not.toHaveAttribute("open");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.getByRole("article")).toHaveCount(16);
+  const search = page.getByLabel("Search groceries");
+  await search.fill("zxmissingproduct");
+  await expect(page.getByRole("search")).toContainText("No matches");
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await page.getByRole("button", { name: "Switch color theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+});
+
+test("saved pack sizes survive reload and damaged guest data does not break sign-in", async ({
+  page,
+}) => {
+  await page.goto("/product/gala-apples-250g");
+  await page.getByRole("button", { name: "Save to wishlist" }).click();
+  await page.goto("/wishlist");
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(page.getByRole("article")).toContainText("250 g");
+  await page.reload();
+  await expect(page.getByRole("article")).toContainText("250 g");
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "fresh-guest",
+      JSON.stringify({ lines: null, saved: 42 }),
+    ),
+  );
+  await login(page, "customer");
+  await expect(page.locator(".accountlink")).toContainText("Market");
+});
+
+test("admin can find a specific new account and change its role once", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const email = "role-" + randomUUID() + "@fresh.example";
+  const password = randomUUID();
+  const shopper = await browser.newContext({ baseURL });
+  try {
+    const p = await shopper.newPage();
+    await p.goto("/login?mode=signup");
+    await p.getByLabel("Full name").fill("Test Teammate");
+    await p.getByLabel("Email address").fill(email);
+    await p.getByLabel("Password", { exact: true }).fill(password);
+    await p.getByRole("button", { name: "Create your account" }).click();
+    await expect(p).toHaveURL(/4063[/]$/);
+    await login(page, "admin");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const panel = page.locator(".role-manager");
+    await panel.getByLabel("Find an account").fill(email);
+    await panel.getByRole("button", { name: "Find account" }).click();
+    const account = panel.locator("select[name=id]");
+    await expect(account.locator("option")).toHaveCount(2);
+    await expect(
+      panel.getByRole("button", { name: "Update role" }),
+    ).toBeDisabled();
+    await account.selectOption({ index: 1 });
+    await panel.locator("select[name=role]").selectOption("warehouse");
+    await panel.getByRole("button", { name: "Update role" }).click();
+    await expect(panel).toContainText("· warehouse");
+    await expect(
+      panel.getByRole("button", { name: "Update role" }),
+    ).toBeDisabled();
+    await p.goto("/login");
+    await p.getByLabel("Email address").fill(email);
+    await p.getByLabel("Password", { exact: true }).fill(password);
+    await p.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(
+      p.getByRole("heading", { name: "Warehouse", exact: true }),
+    ).toBeVisible();
+  } finally {
+    await shopper.close();
+  }
+});
+
+test("checkout uses current addresses and waits for pending basket writes", async ({
+  page,
+}) => {
+  await page.goto("/login?mode=signup");
+  await page.getByLabel("Full name").fill("Checkout shopper");
+  await page.getByLabel("Email address").fill(randomUUID() + "@fresh.example");
+  await page.getByLabel("Password", { exact: true }).fill(randomUUID());
+  await page.getByRole("button", { name: "Create your account" }).click();
+  await expect(page).toHaveURL(/4063[/]$/);
+  await page.locator(".accountlink").click();
+  await page.getByLabel("Street address").fill("Market Road 42");
+  await page.getByLabel("Postcode", { exact: true }).fill("30802");
+  await page.getByRole("button", { name: "Save address" }).click();
+  await expect(page.getByLabel("Delete address")).toBeVisible();
+  await page.getByRole("button", { name: /Delivering to/ }).click();
+  await expect(page.getByLabel("Saved addresses")).toContainText(
+    "Market Road 42",
+  );
+  await page.getByLabel("Close dialog").click();
+  await page.getByLabel("Delete address").click();
+  await expect(page.getByLabel("Delete address")).toHaveCount(0);
+  await page.getByRole("link", { name: "Fresh Market", exact: true }).click();
+  let release!: () => void;
+  const allowSave = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/v1/basket", async (route) => {
+    if (route.request().method() === "PUT") await allowSave;
+    await route.continue();
+  });
+  try {
+    await page
+      .getByRole("article")
+      .first()
+      .getByRole("button", { name: "Add", exact: true })
+      .click();
+    await page.getByRole("button", { name: /My basket/ }).click();
+    await page.getByRole("link", { name: "Continue to checkout" }).click();
+    await expect(page.getByLabel("Street address")).toHaveValue("");
+    await page.getByLabel("Street address").fill("Another Road 21");
+    await page.getByLabel("Postcode", { exact: true }).fill("30608");
+    await expect(
+      page.getByRole("combobox", { name: "Delivery slot" }),
+    ).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "Place order" }),
+    ).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("button", { name: "Place order" })).toBeEnabled();
+  await expect(page.locator(".checkout-totals")).toContainText("206.4");
 });

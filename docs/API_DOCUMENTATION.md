@@ -9,20 +9,29 @@ Open `/api/docs` or retrieve `/api/v1/openapi.json` for the route inventory. Swa
 | POST /auth/register, /auth/login | Register with name, email and password, or sign in with email and password |
 | POST /auth/refresh, /auth/logout | Rotate or revoke the refresh-cookie session |
 | POST /auth/forgot, /auth/reset, /auth/verify | Issue or consume a one-use recovery/verification link |
-| GET /products | Filter q, category, featured, organic, min, max, sort, page and limit |
+| GET /products | Filter q, category, featured, organic, offers, min, max, sort, page and limit. Use `offers=true` for discounted products. |
+| POST /products/saved | Look up up to 500 public product IDs in `ids`. Includes exact saved packs and applies filters before pagination. |
+| GET /staff | Administrator only. Search by partial name or exact email with `q`, then use `page` and `meta.hasMore`. Results mask emails. |
+| PATCH /staff/:id | Administrator only. Pass `role` and optionally `previousRole` to detect stale changes. Rejects self changes and active courier reassignment. Role changes revoke existing sessions. |
 | GET /products/:slug, /variants/:id | Product detail and related pack sizes |
+| GET /archived-products | Admin-only archived catalog, with the same pagination and variant options as the active catalog |
+| GET /product-photos/:id | Public, immutable WebP product image. |
 | POST /products, PATCH or DELETE /products/:id | Administrator creates, edits or archives a SKU |
 | POST /inventory | Warehouse/admin adjusts a batch using product, code, expires and signed delta |
 | GET or PUT /basket | Read or replace owned lines and saved product IDs |
 | POST /basket/merge | Merge guest state once per UUID key |
 | GET or POST /addresses | List or create owned delivery addresses |
 | GET /slots, /stores | View serviceability and future capacity |
-| POST /quote, /orders | Price the owned basket or place an idempotent order |
+| POST /quote, /orders | Price the owned basket or place an idempotent order. Checkout sends `expected.lines` and `expected.total` in minor units with the order. A mismatch returns 409 and rolls back the reservation. |
 | GET /orders, /orders/:id | Role/ownership-filtered order access |
 | POST /orders/:id/status | Validate and apply an authorized transition |
 | POST /orders/:id/payment, /orders/:id/verify-payment | Create Razorpay test order and verify capture |
 | POST /payments/webhook | Raw signed payment event, exempt from browser CSRF header |
 | GET /orders/:id/invoice, /payments | Owned invoice download and payment history |
+| POST /orders/:id/assignment | Assigned courier accepts or declines with an `accept` boolean. Pickup requires acceptance. |
+| POST /orders/:id/retry-delivery | Admin returns a failed delivery to dispatch. Provide a `slot` ID to reschedule within the same store. |
+| POST /orders/:id/delivery-code | Customer renews a locked or expired code for their own out-for-delivery order. Read the new code on the order detail page. |
+| GET, POST or DELETE /conversations/:room/block | Members can inspect the block state, block a room or remove their own block. |
 | POST /refunds, PATCH /refunds/:id | Customer return request and admin decision |
 | GET /tracking/:id, /routing/:id | Authorized active delivery location and optional road route |
 | GET or POST /tickets, PATCH /tickets/:id | Owned tickets, staff assignment and resolution |
@@ -35,17 +44,22 @@ Open `/api/docs` or retrieve `/api/v1/openapi.json` for the route inventory. Swa
 | POST /orders/:id/auto-assign, POST /wastage | Admin assigns an available partner by current workload, or warehouse staff record a batch loss |
 | GET /notifications, /history/calls, /loyalty | Current user's notifications, call history and points |
 
+Catalog and variant reads accept an optional `store` code. Quotes accept a `slot` ID to check sellable quantities before checkout. Product creation accepts `openingStock` with `store`, `qty`, `code` and `expires`. A product update can set `parent` to an active base SKU ID or `null` for a standalone listing. Set `active` to true to restore an archived SKU.
+
+Paid cancellations and captured payments after reservation expiry create mandatory refund requests. An admin approves each request and confirms processing separately. A mandatory refund cannot be rejected.
+
 Send `Authorization: Bearer <access>` for protected requests. Set `X-Fresh-Request: 1` on browser mutations. Send cookies with credentialed requests and use a configured Origin. Registration and login return `data.access` and `data.user`. Passwords require at least ten characters at registration. Clients should coalesce simultaneous refresh requests.
 
 ## Administration
 
-Sign in as an administrator and open `/admin`. The following routes share the `/api/v1/admin` prefix and require an authenticated admin session. Mutation requests use the application's `X-Fresh-Request` header. Paginated responses use `{data:{rows,total,page}}` with 20 records per page.
+The main login handles every account role. Staff browser logins receive a workspace destination and an HttpOnly staff cookie. The staff app refreshes through the central auth origin with `/api/v1/auth/staff/refresh` and signs out with `/api/v1/auth/staff/logout`. Opening a staff bookmark while signed out returns to the main login. Public registration always creates a customer. The following routes share the `/api/v1/admin` prefix and require an authenticated admin session. Mutation requests use the application's `X-Fresh-Request` header. Paginated responses use `{data:{rows,total,page}}` with 20 records per page.
 
 | Route | Request and response |
 | --- | --- |
 | GET `/dashboard`, `/analytics` | Order metrics, sales and product aggregates, and latest orders. Optional `from` and `to` are inclusive Kathmandu dates in `YYYY-MM-DD` format. `interval` accepts day, week, month or year. Inventory, online partners and open refunds describe the current state. |
 | GET `/orders`, `/payments` | Search order ID or customer/courier name with `q`. Filter by `status`, `paid` (`paid` or `unpaid`), customer ID, partner ID, store code or dates. Use `page` and `sort` (`newest`, `oldest`, `highest`, `lowest`). |
 | GET `/orders/:id` | Masked order contacts, product snapshots, availability, store, timeline actors, verification and payment references. |
+| POST `/customers/:id/contact` | Submit an operational reason to reveal the account email and saved delivery addresses. Access is audited and the response is marked no-store. |
 | POST `/orders/:id/contact` | Submit a `reason` of 4–180 characters. Records an audit entry before returning available order-linked contacts. |
 | POST `/orders/:id/reconcile`, `/orders/:id/refund` | Verify a provider capture or request a full refund with a reason. Existing `/refunds/:id` handles approval and settlement. |
 | GET `/reports` | `format=csv` exports matching orders. `format=pdf` exports aggregate metrics and trends. Amounts labeled `total_minor` are in the order's original currency. |
@@ -100,3 +114,5 @@ Connect to the API origin with `auth: {access}`. Client events receive an acknow
 
 The browser reconnects, refreshes order state and reloads persistent conversation history. Signaling requires a currently authorized conversation and accepted call. Never put coordinates, tokens, media descriptions or message bodies in public URLs or application logs.
 
+
+The admin product form submits multipart form data with a JSON `product` field and an `image` file. Create requires the photo for multipart requests. Edits can omit it to preserve the current photo. JPEG, PNG and WebP inputs up to 2 MiB and 24 megapixels are decoded and resized to fit 1200 × 1200. Photo bytes and the product reference are committed in one MongoDB transaction. Existing JSON catalog clients remain supported.

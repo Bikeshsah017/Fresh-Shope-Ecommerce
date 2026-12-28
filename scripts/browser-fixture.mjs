@@ -15,9 +15,11 @@ const uri = new URL(
 uri.pathname = "/" + name;
 Object.assign(process.env, {
   NODE_ENV: "test",
+  BROWSER_FIXTURE: "1",
   PORT: "4063",
+  STAFF_CLIENT_ORIGINS: "http://127.0.0.1:4064",
   CLIENT_URL: "http://127.0.0.1:4063",
-  CORS_ALLOWED_ORIGINS: "http://127.0.0.1:4063",
+  CORS_ALLOWED_ORIGINS: "http://127.0.0.1:4063,http://127.0.0.1:4064",
   MONGODB_URI: uri.href,
   JWT_ACCESS_SECRET: randomBytes(32).toString("hex"),
   WEB_DIST: path.join(root, "frontend/dist"),
@@ -79,6 +81,20 @@ const provider = createServer((req, res) => {
 await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
 process.env.GEOCODING_API_URL = process.env.ROUTING_API_URL =
   "http://127.0.0.1:" + provider.address().port;
+const { preview } = await import("vite");
+const staffServer = await preview({
+  configFile: false,
+  root: path.join(root, "admin"),
+  preview: {
+    host: "127.0.0.1",
+    port: 4064,
+    strictPort: true,
+    proxy: {
+      "/api": "http://127.0.0.1:4063",
+      "/socket.io": { target: "http://127.0.0.1:4063", ws: true },
+    },
+  },
+});
 await import("../backend/dist/server.js");
 // Playwright's teardown removes the fixture marker after closing its database.
 // Exit the fixture directly on Windows, where process-tree signals can be unavailable.
@@ -90,6 +106,7 @@ const monitor = setInterval(async () => {
     if (error.code === "ENOENT") {
       clearInterval(monitor);
       provider.close();
+      staffServer.httpServer.close();
       process.emit("SIGTERM");
     }
   }

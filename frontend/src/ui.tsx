@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Product } from "@fresh/contracts";
-import { useShop, rs } from "./state";
+import { useShop, rs, productImageUrl } from "./state";
 export const departments = [
   { name: "Fresh Fruits", photo: "apples", Icon: Apple, color: "#fce7dc" },
   { name: "Vegetables", photo: "broccoli", Icon: Carrot, color: "#e4efd8" },
@@ -28,7 +28,7 @@ export const departments = [
 export function Photo({ p }: { p: Product }) {
   const d = departments.find((x) => x.name === p.category) || departments[0];
   return p.image ? (
-    <img src={p.image} alt={p.name} />
+    <img src={productImageUrl(p.image)} alt={p.name} />
   ) : (
     <div
       className="placeholder"
@@ -70,8 +70,10 @@ export function Card({ p }: { p: Product }) {
         </Link>
         <p>{p.unit}</p>
         <div className="between">
-          <strong>{rs(p.price)}</strong>
-          <del>{rs(p.original)}</del>
+          <div className="pack-price">
+            <strong>{rs(p.price)}</strong>
+            {p.original > p.price && <del>{rs(p.original)}</del>}
+          </div>
           {qty ? (
             <div className="step">
               <button
@@ -83,6 +85,7 @@ export function Card({ p }: { p: Product }) {
               {qty}
               <button
                 aria-label="Increase quantity"
+                disabled={qty >= Math.min(p.stock, 99)}
                 onClick={() => void update(p._id, 1)}
               >
                 <Plus size={14} />

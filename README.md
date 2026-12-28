@@ -19,17 +19,41 @@ npm run dev
 
 On Windows with MongoDB installed and `mongod` on PATH, replace the Docker command with `.\scripts\local-mongo.ps1`. This creates a loopback-only single-node replica set on port 27018. Development can run without Redis. Set `REDIS_URL=redis://127.0.0.1:6379` in `backend/.env` to enable queued notifications and Socket.IO fan-out.
 
-Open **http://localhost:5173**. The API listens on port 4000. The Vite server proxies API and Socket.IO traffic. Use the same hostname throughout a session.
+Customers shop at **http://127.0.0.1:5173**. Everyone signs in at **http://127.0.0.1:5173/login**. Public sign-up creates customers. Administrators go to the administration dashboard, and warehouse, dispatch, support and delivery accounts go to their assigned operations dashboard on port 5174. The API listens on port 4000. The Vite server proxies API and Socket.IO traffic. Use the same hostname throughout a session.
 
 The setup script creates a random JWT signing secret in an ignored environment file. It preserves existing configuration. Backend settings are read relative to the backend workspace. Frontend defaults need no environment file for local development.
 
+## Sign-in and account roles
+
+Use `/login` to sign in or select **Create account** on that page. Registration always creates a customer. The API reads the role from the saved account. Administrators manage staff permissions in **Settings**.
+
+Editing `backend/.local/accounts.txt` has no effect on sign-in. It only records initial development credentials. To add another administrator, register the new account and sign out. Sign in as an existing administrator, open **Settings → Staff permissions**, search by name or exact email, select the account, choose **admin** under **New role**, and click **Update role**. An actual role change signs the affected user out on all devices. Finish or reassign active deliveries before changing a courier’s role. Sign in again with the new account to open the admin dashboard.
+
+| Account | Destination after sign-in | Access |
+| --- | --- | --- |
+| Administrator | Admin dashboard | Store-wide management, staff roles, customer records and audited contact access |
+| Warehouse | Warehouse dashboard | Packing, inventory and fulfilment |
+| Dispatch | Delivery management | Assignment, reassignment and active deliveries |
+| Support | Support dashboard | Tickets and assigned conversations |
+| Delivery partner | Courier dashboard | Assigned orders, delivery updates and active-order GPS |
+| Customer | Storefront | Shopping, checkout and their own orders and tracking |
+
 ## Administration
 
-Open **http://127.0.0.1:5173/admin** with an administrator account. On a seeded development installation, find the generated login in the backend's private `.local/accounts.txt` file. Open **Orders** to search for an order, review items and contacts, assign a courier or download an invoice. Open **Live Deliveries** to inspect an active assignment. The order map shows the last accepted courier position and marks stale updates. **Settings** manages staff roles and shows integration availability. The API contracts are in [API documentation](docs/API_DOCUMENTATION.md), and hosting instructions are in the [deployment runbook](docs/DEPLOYMENT.md).
+The `admin/` workspace builds to `admin/dist` independently of the storefront in `frontend/dist`. Both use the existing API and MongoDB records. Administrators manage orders, customers, catalogue, stock, staff, delivery partners, payments, refunds, support, analytics and audit history. Warehouse, support, dispatch and courier accounts open their role-specific dashboard. Customers use the storefront to shop, check out and track their own orders. Running `npm run dev` starts all three services. Use `npm run dev -w admin` or `npm run dev -w frontend` to start one UI alongside an existing API.
+
+### Add a product with a photo
+
+In the staff portal, open **Products** and choose **Add product**. Select a JPEG, PNG or WebP photo up to 2 MB and check its preview. Enter the product name, a unique SKU, category, description, pack unit and selling price. The name supplies an editable URL slug. Choose **Standalone product** for a new listing or select the corresponding base product for a different pack size. To sell immediately, select **Add opening stock** and enter the store, quantity, batch code and future expiry before choosing **Create product**. Without an opening batch, the item appears as sold out until stock is added in **Inventory**.
+
+To replace a photo, choose **Edit an existing SKU**, select the product, choose its new photo and select **Save product changes**. Editing other details retains the current photo. To make a pack searchable on its own, change **Pack variant of** to **Standalone product** and save. To restore an archived listing, open **Archived products**, select its SKU, check the pack relationship and choose **Restore product**.
+
+
+Open **http://127.0.0.1:5174** with an administrator account. On a seeded development installation, find the generated login in the backend's private `.local/accounts.txt` file. Open **Orders** to search for an order, review items and contacts, assign a courier or download an invoice. Open **Live Deliveries** to inspect an active assignment. The order map shows the last accepted courier position and marks stale updates. **Settings** manages staff roles and shows integration availability. The API contracts are in [API documentation](docs/API_DOCUMENTATION.md), and hosting instructions are in the [deployment runbook](docs/DEPLOYMENT.md).
 
 ## GPS addresses and live deliveries
 
-Select **Delivering to** in the header to choose a saved address, enter a street and postcode, place or drag a pin, or request a single GPS fix. Confirm saves the address and selects it at checkout. Entering a street address alone works without a map pin or location permission. With a confirmed pin the picker finds the nearest store covering the postcode. Checkout reserves the selected store's slot and inventory. The local seed contains Kathmandu Valley Market. Configure its pickup point for the actual dispatch site before going live.
+Select **Delivering to** in the header to choose a saved address, enter a street and postcode, place or drag a pin, or request a single GPS fix. Confirm saves the address and selects it at checkout. Entering a street address alone works without a map pin or location permission. With a confirmed pin the picker finds the nearest store covering the postcode. Checkout reserves the selected store's slot and inventory. Kathmandu Valley Market automatically maintains the next seven days of 9 AM–noon delivery windows in Nepal time. Each new window starts with 40 places. Refreshing the calendar preserves existing bookings and sold-out windows. Configure its pickup point for the actual dispatch site before going live.
 
 A courier signs in, goes online, accepts an assignment and opens the order. **Share GPS for this delivery** uses foreground browser geolocation. New device fixes are sent at approximately five-second intervals. The buyer opens **Track order**. Administrators open **Admin panel → Live Deliveries** to filter the fleet, inspect routes, reassign an order before pickup or record an issue. Manual assignment remains available. Auto-assignment considers online couriers serving the store, available capacity and current workload. Recent GPS from an existing active delivery breaks workload ties by pickup distance. The order timeline and delivery code remain authoritative for completion. A proximity indication does not complete an order.
 
@@ -45,7 +69,7 @@ Configure the following in the existing environment files, then restart the back
 
 Serve the deployed app and API over HTTPS and proxy Socket.IO polling and WebSocket upgrades. Loopback HTTP is suitable for local testing. MongoDB must be a replica set for transactions and change streams. Mongoose initializes address and latest-position 2dsphere indexes, a unique order/partner/timestamp history index and 24-hour TTL indexes. TTL cleanup is asynchronous. Address coordinates and customer-confirmed order destinations use longitude first.
 
-For local simulation, start the development frontend, open the assigned courier order, expand **Development GPS simulation**, choose speed and start. Pause, resume or reset from there. Without routing, the simulator uses an explicitly simulated sample path. Simulation controls are excluded from production builds and production servers reject simulated samples.
+For local simulation, start the staff portal, open the assigned courier order, expand **Development GPS simulation**, choose speed and start. Pause, resume or reset from there. Without routing, the simulator uses an explicitly simulated sample path. Simulation controls are excluded from production builds and production servers reject simulated samples.
 
 If GPS is denied, check browser site permissions or use manual address entry. When updates stop, check the courier’s active assignment, foreground browser, connection and last update time. Locked phones and suspended tabs can stop browser GPS; reliable background collection may require a native courier app. For missing streets or ETA, check provider coverage, credentials, tile attribution, map origin and destination pin. The app does not invent a road route when its provider is unavailable.
 
@@ -61,7 +85,7 @@ Field acceptance still requires real courier phones over HTTPS, a real dispatch 
 
 Register a customer through the storefront. Registration, recovery and verification links use SMTP when configured. Development writes unsent account links to `backend/.local/mail/`. Seeded accounts have verified email addresses.
 
-The development seed writes a random password per new account to **`backend/.local/accounts.txt`**. Use the customer, admin, warehouse, delivery or support email with its corresponding password. Staff sign-in opens the operations dashboard. Account credentials are local files and must stay private. Re-running the seed preserves existing passwords, orders and stock adjustments. It adds missing catalog entries and upcoming slots. The development seed includes one clearly identified sample purchase and review. Test fixtures omit this purchase.
+The development seed creates missing admin, warehouse, dispatch, support, delivery and customer accounts. It writes a random password per new account to **`backend/.local/accounts.txt`**. Use the generated email and password for the desired role on the main sign-in page. Account credentials are local files and must stay private. Re-running the seed preserves existing passwords, orders and stock adjustments. It adds missing catalog entries and upcoming slots. The development seed includes one clearly identified sample purchase and review. Test fixtures omit this purchase.
 
 A sample checkout can use postcode **3060801** (Kathmandu ward 1) and coupon **FRESH10** for 10% off a basket of at least NPR 480. Delivery is NPR 46.40 below NPR 798.40 and free at or above NPR 798.40. Prices and totals are computed in paisa. Set `TAX_BPS` for a configurable tax in basis points.
 
@@ -95,6 +119,7 @@ flowchart LR
 ## Project layout
 
 ```text
+admin/               Administration, dispatch and fulfilment dashboards
 frontend/            Vite, React, TypeScript, UI, local images and PWA shell
 backend/src/         Identity, catalog, orders, management, support, workers and sockets
 backend/tests/       Pricing, HTTP integration, transaction and real-time tests
@@ -113,7 +138,7 @@ TASKS.md             Acceptance status and remaining work
 
 Open **http://localhost:4000/api/docs** for Swagger UI and **/api/v1/openapi.json** for the generated route inventory. See [API documentation](docs/API_DOCUMENTATION.md) for request examples, responses and real-time events.
 
-Copy only the settings you need from `backend/.env.example` and `frontend/.env.example`. The admin Integrations tab reports configuration availability. Provider configuration and verification steps are in the [deployment runbook](docs/DEPLOYMENT.md).
+Copy the settings you need from the example environment files in backend, frontend and admin. The admin Integrations tab reports configuration availability. Provider configuration and verification steps are in the [deployment runbook](docs/DEPLOYMENT.md).
 
 ## Verification
 

@@ -5,6 +5,11 @@ import { Phone, Video, Send, Mic, Camera, PhoneOff } from "lucide-react";
 import { useShop, get, err } from "./state";
 export function Room({ room }: { room: string }) {
   const { socket, user, notify } = useShop();
+  const [access, setAccess] = useState<{
+    blocked: boolean;
+    mine: boolean;
+    room: string;
+  }>();
   const [messages, M] = useState<any[]>([]),
     [text, T] = useState(""),
     [call, C] = useState<any>(null),
@@ -109,12 +114,25 @@ export function Room({ room }: { room: string }) {
   useEffect(() => {
     if (!socket) return;
     let live = true;
-    const history = () =>
-      get("/conversations/" + room + "/messages")
-        .then((a) => {
-          if (live) M(a);
-        })
-        .catch((e) => notify(err(e)));
+    let sequence = 0;
+    async function history() {
+      const request = ++sequence;
+      try {
+        const state = await get("/conversations/" + room + "/block");
+        if (!live || request !== sequence) return;
+        setAccess({ ...state, room });
+        if (state.blocked) {
+          cleanup();
+          M([]);
+          return;
+        }
+        const messages = await get("/conversations/" + room + "/messages");
+        if (live && request === sequence) M(messages);
+      } catch (e) {
+        if (live) notify(err(e));
+      }
+    }
+    M([]);
     void history();
     const presence = () =>
       emit("room:presence", { room })
@@ -126,6 +144,9 @@ export function Room({ room }: { room: string }) {
     const pulse = setInterval(presence, 20000);
     const handlers: Record<string, (v: any) => void> = {
       connect: () => void history(),
+      "room:access": (event) => {
+        if (event.room === room) void history();
+      },
       disconnect: () => cleanup(),
       "message:new": (m) => {
         if (m.room === room) {
@@ -211,6 +232,27 @@ export function Room({ room }: { room: string }) {
       void end();
     };
   }, [socket, room]);
+  if (access?.room === room && access.blocked)
+    return (
+      <section className="panel">
+        <h2>Conversation blocked</h2>
+        {access.mine && (
+          <button
+            onClick={async () => {
+              try {
+                await api.delete("/conversations/" + room + "/block");
+                setAccess({ room, blocked: false, mine: false });
+                notify("Block removed");
+              } catch (error) {
+                notify(err(error));
+              }
+            }}
+          >
+            Unblock conversation
+          </button>
+        )}
+      </section>
+    );
   return (
     <section className="panel">
       <div className="between">
@@ -314,6 +356,9 @@ export function Room({ room }: { room: string }) {
           onClick={async () => {
             try {
               await api.post("/conversations/" + room + "/block");
+              cleanup();
+              M([]);
+              setAccess({ room, blocked: true, mine: true });
               notify("Conversation blocked");
             } catch (e) {
               notify(err(e));

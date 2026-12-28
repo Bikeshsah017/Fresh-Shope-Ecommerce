@@ -1,9 +1,10 @@
+import flow from "../../shared/orderFlow.json";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { api, get, err, rs, useShop } from "./state";
+import { api, get, err, rs, useShop } from "../../frontend/src/state";
 
 type Delivery = {
   id: string;
@@ -93,7 +94,7 @@ export function Fleet() {
           Status
           <select value={status} onChange={(e) => S(e.target.value)}>
             <option value="">All statuses</option>
-            {["PARTNER_ASSIGNED", "PICKED_UP", "OUT_FOR_DELIVERY"].map((x) => (
+            {flow.active.map((x) => (
               <option key={x}>{x}</option>
             ))}
           </select>

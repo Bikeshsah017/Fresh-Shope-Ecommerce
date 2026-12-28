@@ -1,7 +1,6 @@
+import { ensureMarketSlots } from "./deliverySlots.js";
 import mongoose from "mongoose";
-import argon2 from "argon2";
-import { randomBytes } from "node:crypto";
-import fs from "node:fs/promises";
+import { seedDevelopmentAccounts } from "./developmentAccounts.js";
 import { cfg, prod } from "./config.js";
 import {
   User,
@@ -17,7 +16,6 @@ if (prod) throw Error("Development seed requires a development database.");
 import { migrateMarket } from "./nepal.js";
 await mongoose.connect(cfg.MONGODB_URI);
 await migrateMarket();
-await fs.mkdir(".local", { recursive: true });
 const banners = [
   [
     "The harvest edit",
@@ -194,53 +192,13 @@ for (const p of await Product.find({
     { upsert: true },
   );
 }
-for (let d = 1; d <= 7; d++) {
-  const date = new Date();
-  date.setUTCDate(date.getUTCDate() + d);
-  date.setUTCHours(3, 15, 0, 0);
-  // Keep existing reservations attached to their original slot ID.
-  const previousStart = new Date(date.getTime() + 15 * 60000);
-  await Slot.updateOne(
-    { store: "market", start: { $in: [date, previousStart] }, label: /9 AM/ },
-    { $set: { start: date } },
-  );
-  await Slot.updateOne(
-    { store: "market", start: date },
-    {
-      $setOnInsert: {
-        label:
-          date.toLocaleDateString("en-NP", {
-            day: "numeric",
-            month: "short",
-            timeZone: "Asia/Kathmandu",
-          }) + " · 9 AM – 12 PM",
-        capacity: 40,
-      },
-    },
-    { upsert: true },
-  );
-}
+await ensureMarketSlots();
 await Coupon.updateOne(
   { code: "FRESH10" },
   { $setOnInsert: { percent: 10, minimum: 48000 } },
   { upsert: true },
 );
-for (const role of ["admin", "warehouse", "support", "delivery", "customer"]) {
-  const email = role + "@fresh.example";
-  if (await User.exists({ email })) continue;
-  const password = randomBytes(18).toString("base64url");
-  await User.create({
-    name: "Market " + role,
-    email,
-    role,
-    hash: await argon2.hash(password),
-    verified: true,
-    online: true,
-  });
-  await fs.appendFile(".local/accounts.txt", email + " " + password + "\n", {
-    mode: 0o600,
-  });
-}
+await seedDevelopmentAccounts();
 if (cfg.NODE_ENV === "development") {
   const u = await User.findOne({ email: "customer@fresh.example" }),
     slot = await Slot.findOne().sort("start"),

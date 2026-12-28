@@ -1,7 +1,9 @@
-import { Waste } from "./Fulfillment";
+import { StaffRoles } from "./StaffRoles";
+import flow from "../../shared/orderFlow.json";
+import { Waste } from "../../frontend/src/Fulfillment";
 import { Fleet, SalesMix } from "./OperationsOverview";
 import { CatalogEditor } from "./CatalogEditor";
-import { AdminTools } from "./Extras";
+import { AdminTools } from "./AdminTools";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -13,9 +15,9 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from "recharts";
-import { useShop, api, get, rs } from "./state";
-import { Form, Field, Support } from "./customer";
-import { useProducts } from "./Market";
+import { useShop, api, get, rs } from "../../frontend/src/state";
+import { Form, Field, Support } from "../../frontend/src/customer";
+import { useProducts } from "../../frontend/src/Market";
 export function Dashboard({ section }: { section?: string } = {}) {
   const { user, notify } = useShop();
   const role = user?.role;
@@ -28,15 +30,17 @@ export function Dashboard({ section }: { section?: string } = {}) {
     enabled: !section,
     refetchInterval: 5000,
   });
-  const analytics = useQuery({
-    queryKey: ["analytics"],
-    queryFn: () => get("/analytics"),
-    enabled: ["admin", "warehouse"].includes(role || ""),
+  const stores = useQuery({
+    queryKey: ["stores"],
+    queryFn: () => get("/stores"),
+    enabled: tab === "Inventory",
   });
-  const staff = useQuery({
-    queryKey: ["staff"],
-    queryFn: () => get("/staff"),
-    enabled: role === "admin",
+  const [stockLocation, setStockLocation] = useState("");
+  const store = stockLocation || stores.data?.[0]?.code || "market";
+  const analytics = useQuery({
+    queryKey: ["analytics", store],
+    queryFn: () => get("/analytics?store=" + encodeURIComponent(store)),
+    enabled: ["admin", "warehouse"].includes(role || ""),
   });
   const partners = useQuery({
     queryKey: ["partners"],
@@ -47,12 +51,7 @@ export function Dashboard({ section }: { section?: string } = {}) {
     queryKey: ["integrations"],
     queryFn: () => get("/integrations"),
   });
-  const stores = useQuery({
-    queryKey: ["stores"],
-    queryFn: () => get("/stores"),
-    enabled: tab === "Inventory",
-  });
-  const products = useProducts();
+  const products = useProducts(store);
   if (role === "support") return <Support />;
   const a = analytics.data;
   const tabs =
@@ -94,14 +93,7 @@ export function Dashboard({ section }: { section?: string } = {}) {
                 .includes(search.trim().toLowerCase()),
             )
             .map((o: any) => {
-              const next: Record<string, string> = {
-                CONFIRMED: "PREPARING",
-                PREPARING: "PACKED",
-                PACKED: "PARTNER_ASSIGNED",
-                PARTNER_ASSIGNED: "PICKED_UP",
-                PICKED_UP: "OUT_FOR_DELIVERY",
-                OUT_FOR_DELIVERY: "DELIVERED",
-              };
+              const next: Record<string, string> = flow.next;
               const status = next[o.status];
               const permitted =
                 role === "delivery"
@@ -126,11 +118,7 @@ export function Dashboard({ section }: { section?: string } = {}) {
                       </p>
                       <p>{o.slotLabel}</p>
                       <Link to={"/orders/" + o._id}>View order details</Link>
-                      {[
-                        "PARTNER_ASSIGNED",
-                        "PICKED_UP",
-                        "OUT_FOR_DELIVERY",
-                      ].includes(o.status) && (
+                      {flow.active.includes(o.status) && (
                         <p>
                           <Link to={"/orders/" + o._id + "#delivery-map"}>
                             View live location
@@ -170,42 +158,60 @@ export function Dashboard({ section }: { section?: string } = {}) {
                         }}
                       />
                     )}
-                  {permitted.includes(status) && (
+                  {role === "delivery" && flow.active.includes(o.status) && (
                     <Form
-                      label={
-                        status === "PICKED_UP"
-                          ? "Confirm pickup"
-                          : status === "OUT_FOR_DELIVERY"
-                            ? "Start delivery"
-                            : status === "DELIVERED"
-                              ? "Complete delivery"
-                              : status.replaceAll("_", " ")
-                      }
-                      submit={async (v) => {
+                      label="Report failed delivery"
+                      submit={async () => {
+                        if (
+                          !window.confirm(
+                            "Report a failed delivery and stop tracking this order?",
+                          )
+                        )
+                          return;
                         await api.post("/orders/" + o._id + "/status", {
-                          ...v,
-                          status,
+                          status: "DELIVERY_FAILED",
                         });
                         await orders.refetch();
                       }}
-                    >
-                      {status === "PARTNER_ASSIGNED" && (
-                        <label>
-                          Delivery partner
-                          <select required name="partner">
-                            {partners.data?.map((p: any) => (
-                              <option key={p._id} value={p._id}>
-                                {p.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                      {status === "DELIVERED" && (
-                        <Field name="code" label="Customer delivery code" />
-                      )}
-                    </Form>
+                    />
                   )}
+                  {permitted.includes(status) &&
+                    (status !== "PICKED_UP" || o.accepted) && (
+                      <Form
+                        label={
+                          status === "PICKED_UP"
+                            ? "Confirm pickup"
+                            : status === "OUT_FOR_DELIVERY"
+                              ? "Start delivery"
+                              : status === "DELIVERED"
+                                ? "Complete delivery"
+                                : status.replaceAll("_", " ")
+                        }
+                        submit={async (v) => {
+                          await api.post("/orders/" + o._id + "/status", {
+                            ...v,
+                            status,
+                          });
+                          await orders.refetch();
+                        }}
+                      >
+                        {status === "PARTNER_ASSIGNED" && (
+                          <label>
+                            Delivery partner
+                            <select required name="partner">
+                              {partners.data?.map((p: any) => (
+                                <option key={p._id} value={p._id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        {status === "DELIVERED" && (
+                          <Field name="code" label="Customer delivery code" />
+                        )}
+                      </Form>
+                    )}
                 </div>
               );
             })}
@@ -229,7 +235,7 @@ export function Dashboard({ section }: { section?: string } = {}) {
           )}
         </>
       )}
-      {tab === "Inventory" && <Waste />}
+      {tab === "Inventory" && <Waste store={store} />}
       {tab === "Inventory" && (
         <>
           <p>
@@ -253,14 +259,19 @@ export function Dashboard({ section }: { section?: string } = {}) {
               <select name="product">
                 {products.data?.map((p) => (
                   <option value={p._id} key={p._id}>
-                    {p.name} · {p.stock} available
+                    {p.name} · {p.sku} · {p.stock} available
                   </option>
                 ))}
               </select>
             </label>
             <label>
               Stock location
-              <select name="store" required>
+              <select
+                name="store"
+                required
+                value={store}
+                onChange={(e) => setStockLocation(e.target.value)}
+              >
                 {stores.data?.map((s: any) => (
                   <option value={s.code} key={s.code}>
                     {s.name}
@@ -275,91 +286,7 @@ export function Dashboard({ section }: { section?: string } = {}) {
         </>
       )}
       {tab === "Catalog" && <CatalogEditor />}
-      {tab === "Catalog" && (
-        <Form
-          label="Create product"
-          submit={async (v) => {
-            await api.post("/products", {
-              ...v,
-              price: Math.round(Number(v.price) * 100),
-              original: Math.round(Number(v.original) * 100),
-              image: "",
-              parent: v.parent || undefined,
-              organic: false,
-              featured: false,
-            });
-            await products.refetch();
-            notify("Product created");
-          }}
-        >
-          <label>
-            Pack variant of
-            <select name="parent">
-              <option value="">Standalone product</option>
-              {products.data
-                ?.filter((p) => !p.parent)
-                .map((p) => (
-                  <option key={p._id} value={p._id}>
-                    {p.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          {[
-            "name",
-            "slug",
-            "sku",
-            "description",
-            "category",
-            "unit",
-            "price",
-            "original",
-          ].map((k) => (
-            <Field
-              key={k}
-              name={k}
-              label={k + (["price", "original"].includes(k) ? " (रु)" : "")}
-              type={["price", "original"].includes(k) ? "number" : "text"}
-            />
-          ))}
-        </Form>
-      )}
-      {tab === "Staff" && (
-        <Form
-          label="Update role"
-          submit={async (v) => {
-            await api.patch("/staff/" + v.id, { role: v.role });
-            await staff.refetch();
-            notify("Role updated");
-          }}
-        >
-          <label>
-            Account
-            <select name="id">
-              {staff.data?.map((p: any) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {p.role}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            New role
-            <select name="role">
-              {[
-                "customer",
-                "delivery",
-                "warehouse",
-                "dispatch",
-                "support",
-                "admin",
-              ].map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-            </select>
-          </label>
-        </Form>
-      )}
+      {tab === "Staff" && <StaffRoles />}
       {tab === "Availability" && (
         <Form
           label="Save availability"

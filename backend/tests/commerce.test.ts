@@ -219,6 +219,48 @@ test("registration creates customers, rotates sessions, rejects reused refresh c
     403,
   );
 });
+test("delivery dates roll over at Nepal midnight, including New Year", async () => {
+  const { marketSchedule } = await import("../dist/deliverySlots.js");
+  const before = marketSchedule(new Date("2026-12-31T18:14:59Z"));
+  const after = marketSchedule(new Date("2026-12-31T18:15:00Z"));
+  assert.equal(before[0].start.toISOString(), "2027-01-01T03:15:00.000Z");
+  assert.equal(after[0].start.toISOString(), "2027-01-02T03:15:00.000Z");
+});
+test("expired market calendar renews without duplicating slots or reopening full days", async () => {
+  const slots = db.collection("deliveryslots");
+  await slots.updateMany({ store: "market" }, [
+    { $set: { start: { $subtract: ["$start", 14 * 86400000] } } },
+  ]);
+  assert.equal(await slots.countDocuments({ start: { $gt: new Date() } }), 0);
+  const calendars = await Promise.all(
+    Array.from({ length: 4 }, () => ok("GET", "/slots")),
+  );
+  const [upcoming] = calendars;
+  assert.equal(upcoming.length, 7);
+  for (const calendar of calendars) assert.deepEqual(calendar, upcoming);
+  assert.ok(
+    upcoming.every(
+      (row) =>
+        row.store === "market" &&
+        row.capacity === 40 &&
+        row.start.endsWith("T03:15:00.000Z"),
+    ),
+  );
+  const [first, second] = upcoming;
+  const fullId = new mongoose.Types.ObjectId(first._id);
+  await slots.updateOne({ _id: fullId }, { $set: { capacity: 0 } });
+  await slots.updateOne(
+    { _id: new mongoose.Types.ObjectId(second._id) },
+    { $set: { capacity: 12, label: "Custom window" } },
+  );
+  const refreshed = await ok("GET", "/slots");
+  assert.equal(refreshed.length, 6);
+  assert.equal(refreshed[0]._id, second._id);
+  assert.equal(refreshed[0].label, "Custom window");
+  assert.equal(refreshed[0].capacity, 12);
+  assert.equal((await slots.findOne({ _id: fullId })).capacity, 0);
+  assert.equal(await slots.countDocuments({ store: "market" }), 14);
+});
 test("checkout validates coupon, commits one stock reservation and survives concurrent retries", async () => {
   const t = auths.customer.access;
   const newAddress = {
@@ -239,6 +281,19 @@ test("checkout validates coupon, commits one stock reservation and survives conc
   assert.equal((await request("POST", "/orders", t, input)).status, 422);
   assert.equal((await ok("GET", "/addresses", t)).length, 0);
   input.coupon = "FRESH10";
+  const quote = await ok("POST", "/quote", t, {coupon:input.coupon,slot:slot._id});
+  const expected = {lines:[{product:product._id,qty:3}],total:quote.total};
+  for (const changed of [
+    {...expected, total: quote.total + 100},
+    {...expected, lines:[{product:product._id,qty:2}]},
+  ]) {
+    const rejected = await request("POST","/orders",t,{...input,expected:changed});
+    assert.equal(rejected.status,409);
+    assert.equal((await ok("GET","/addresses",t)).length,0);
+    assert.equal((await ok("GET","/products/"+product.slug)).stock,product.stock);
+    assert.equal((await ok("GET","/slots")).find(s=>s._id===slot._id).capacity,slot.capacity);
+  }
+  input.expected = expected;
   const [a, b] = await Promise.all([
     ok("POST", "/orders", t, input),
     ok("POST", "/orders", t, input),
@@ -329,10 +384,15 @@ test("warehouse packs; assigned delivery partner picks up; tracking denies unrel
   await ok("PATCH", "/admin/people/" + second.id, auths.admin.access, {
     online: true,
   });
+  assert.equal((await request("PATCH", "/staff/" + auths.delivery.user.id, auths.admin.access, {role:"customer"})).status,409);
   const staffId = auths.support.user.id;
   await ok("PATCH", "/staff/" + staffId, auths.admin.access, {
     role: "dispatch",
   });
+  assert.equal((await request("GET", "/orders", auths.support.access)).status,401);
+  const [email, password] = credentials.trim().split(/\r?\n/).find(line=>line.startsWith("support@")).split(" ");
+  auths.support = await ok("POST", "/auth/login", null, {email, password});
+  assert.equal(auths.support.user.role, "dispatch");
   assert.equal(
     (await request("GET", "/admin/orders", auths.support.access)).status,
     403,
@@ -360,6 +420,32 @@ test("warehouse packs; assigned delivery partner picks up; tracking denies unrel
   await ok("PATCH", "/staff/" + staffId, auths.admin.access, {
     role: "support",
   });
+  auths.support = await ok("POST", "/auth/login", null, {email, password});
+  assert.equal(
+    (
+      await request("POST", route, auths.delivery.access, {
+        status: "PICKED_UP",
+      })
+    ).status,
+    409,
+  );
+  await ok(
+    "POST",
+    "/orders/" + order._id + "/assignment",
+    auths.delivery.access,
+    { accept: true },
+  );
+  assert.equal(
+    (
+      await request(
+        "POST",
+        "/orders/" + order._id + "/assignment",
+        auths.delivery.access,
+        { accept: false },
+      )
+    ).status,
+    409,
+  );
   await ok("POST", route, auths.delivery.access, { status: "PICKED_UP" });
   await ok("POST", route, auths.delivery.access, {
     status: "OUT_FOR_DELIVERY",
@@ -480,6 +566,24 @@ test("separate accounts exchange persistent messages, location and authorized ca
     ).ok,
   );
   await emit(c, "call:end", { id: call.data._id });
+  const path = "/conversations/" + room + "/block";
+  await ok("POST", path, auths.customer.access);
+  assert.equal((await ok("GET", path, auths.customer.access)).mine, true);
+  assert.equal(
+    (await request("DELETE", path, auths.delivery.access)).status,
+    403,
+  );
+  assert.equal((await emit(d, "message:send", v)).ok, false);
+  await ok("DELETE", path, auths.customer.access);
+  const reconnectCall = await emit(d, "call:invite", { room, video: false });
+  assert.ok(reconnectCall.ok);
+  assert.ok((await emit(c, "call:accept", { id: reconnectCall.data._id })).ok);
+  const ended = new Promise((resolve) => d.once("call:end", resolve));
+  c.disconnect();
+  assert.equal((await ended).id, reconnectCall.data._id);
+  const retry = await emit(d, "call:invite", { room, video: false });
+  assert.ok(retry.ok);
+  await emit(d, "call:end", { id: retry.data._id });
 });
 test("delivery OTP, generated invoice, notifications, refunds, real analytics and restart persistence", async () => {
   const route = "/orders/" + order._id + "/status";
@@ -488,6 +592,46 @@ test("delivery OTP, generated invoice, notifications, refunds, real analytics an
       await request("POST", route, auths.delivery.access, {
         status: "DELIVERED",
         code: deliveryCode === "000000" ? "111111" : "000000",
+      })
+    ).status,
+    422,
+  );
+  const renew = "/orders/" + order._id + "/delivery-code";
+  assert.equal(
+    (await request("POST", renew, auths.customer.access)).status,
+    409,
+  );
+  for (let attempt = 1; attempt < 5; attempt++)
+    assert.equal(
+      (
+        await request("POST", route, auths.delivery.access, {
+          status: "DELIVERED",
+          code: deliveryCode === "000000" ? "111111" : "000000",
+        })
+      ).status,
+      422,
+    );
+  assert.equal(
+    (await ok("GET", "/orders/" + order._id, auths.customer.access))
+      .deliveryCode,
+    undefined,
+  );
+  assert.equal(
+    (await request("POST", renew, auths.delivery.access)).status,
+    403,
+  );
+  assert.equal((await request("POST", renew, other.access)).status, 404);
+  await ok("POST", renew, auths.customer.access);
+  const previous = deliveryCode;
+  deliveryCode = (
+    await ok("GET", "/orders/" + order._id, auths.customer.access)
+  ).deliveryCode;
+  assert.notEqual(deliveryCode, previous);
+  assert.equal(
+    (
+      await request("POST", route, auths.delivery.access, {
+        status: "DELIVERED",
+        code: previous,
       })
     ).status,
     422,
@@ -670,6 +814,29 @@ test("admin reports, order search and contact disclosure respect role and audit 
     (await request("GET", "/admin/dashboard", auths.customer.access)).status,
     403,
   );
+  const contacts = "/admin/customers/" + auths.customer.user.id + "/contact";
+  assert.equal(
+    (
+      await request("POST", contacts, auths.customer.access, {
+        reason: "Address check",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await request("POST", contacts, t, { reason: "" })).status,
+    422,
+  );
+  const customerContact = await ok("POST", contacts, t, {
+    reason: "Confirm saved address",
+  });
+  assert.equal(customerContact.email, auths.customer.user.email);
+  assert.ok(
+    await db.collection("auditlogs").findOne({
+      target: auths.customer.user.id,
+      action: /Customer contact viewed/,
+    }),
+  );
   const dashboard = await ok("GET", "/admin/dashboard", t);
   assert.equal(
     dashboard.metrics.orders,
@@ -742,4 +909,432 @@ test("serviceability selects the nearest store serving the confirmed postcode", 
     }),
     null,
   );
+});
+
+test("catalog photo creation, editing and rejection are atomic", async () => {
+  const photo = await readFile(
+    fileURLToPath(
+      new URL("../../frontend/public/images/apples.webp", import.meta.url),
+    ),
+  );
+  const fields = {
+    name: "Photo test apples",
+    slug: "photo-test-apples",
+    sku: "PHOTO-TEST",
+    description: "Crisp apples",
+    category: "Fresh Fruits",
+    unit: "1 kg",
+    price: 12345,
+    original: 13000,
+    image: "",
+    organic: false,
+    featured: false,
+  };
+  async function send(method, route, body, bytes, token = auths.admin.access) {
+    const form = new FormData();
+    form.append("product", JSON.stringify(body));
+    if (bytes)
+      form.append(
+        "image",
+        new Blob([bytes], { type: "image/webp" }),
+        "sample.webp",
+      );
+    return fetch(base + "/api/v1" + route, {
+      method,
+      headers: { "X-Fresh-Request": "1", Authorization: "Bearer " + token },
+      body: form,
+    });
+  }
+  const count = () => db.collection("productphotos").countDocuments();
+  const before = await count();
+  assert.equal(
+    (await send("POST", "/products", fields, photo, auths.customer.access))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await send("POST", "/products", fields, Buffer.from("invalid"))).status,
+    422,
+  );
+  assert.equal(
+    (await send("POST", "/products", fields, Buffer.alloc(2 * 1024 * 1024 + 1)))
+      .status,
+    413,
+  );
+  assert.equal((await send("POST", "/products", fields, null)).status, 422);
+  assert.equal(await count(), before);
+  const r = await send("POST", "/products", fields, photo);
+  assert.equal(r.status, 201);
+  const p = (await r.json()).data;
+  const image = await fetch(base + p.image);
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get("content-type"), "image/webp");
+  assert.equal((await send("POST", "/products", fields, photo)).status, 409);
+  assert.equal(await count(), before + 1);
+  assert.equal(
+    (await send("PATCH", "/products/" + p._id, { unit: "2 kg" }, null)).status,
+    200,
+  );
+  assert.equal(
+    (
+      await send(
+        "PATCH",
+        "/products/" + p._id,
+        { name: "Bad change" },
+        Buffer.from("bad"),
+      )
+    ).status,
+    422,
+  );
+  const after = await ok("GET", "/products/" + fields.slug);
+  assert.equal(after.image, p.image);
+  assert.equal(after.name, fields.name);
+  assert.equal(after.unit, "2 kg");
+});
+
+test("archived variant restores as a standalone item with its opening batch", async () => {
+  const admin = auths.admin.access;
+  const fields = {
+    name: "Fixture dumpling",
+    description: "Test pack",
+    sku: "DUMPLING-10",
+    slug: "fixture-dumpling",
+    unit: "10 pieces",
+    category: "Fresh",
+    image: "",
+    price: 10000,
+    original: 10000,
+    organic: false,
+    featured: false,
+    parent: product._id,
+    openingStock: {
+      code: "opening",
+      store: "market",
+      qty: 5,
+      expires: new Date(Date.now() + 864000000),
+    },
+  };
+  assert.equal(
+    (
+      await request("POST", "/products", admin, {
+        ...fields,
+        openingStock: { ...fields.openingStock, store: "unknown" },
+      })
+    ).status,
+    422,
+  );
+  const item = await ok("POST", "/products", admin, fields);
+  const path = "/products/" + item._id;
+  assert.equal((await ok("GET", "/products?q=dumpling")).length, 0);
+  await ok("DELETE", path, admin);
+  assert.equal(
+    (
+      await request(
+        "GET",
+        "/archived-products?variants=true",
+        auths.customer.access,
+      )
+    ).status,
+    403,
+  );
+  assert.ok(
+    (await ok("GET", "/archived-products?variants=true", admin)).some(
+      (p) => p._id === item._id,
+    ),
+  );
+  assert.equal(
+    (await request("PATCH", path, admin, { active: true, parent: item._id }))
+      .status,
+    422,
+  );
+  await ok("PATCH", path, admin, { active: true, parent: null });
+  const [visible] = await ok("GET", "/products?q=dumpling");
+  assert.equal(visible.stock, 5);
+  assert.equal(
+    (await ok("GET", "/products/fixture-dumpling?store=another")).stock,
+    0,
+  );
+});
+
+test("paid cancellation queues one required refund and restores reserved stock", async () => {
+  const customer = auths.customer.access,
+    admin = auths.admin.access;
+  const before = (await ok("GET", "/products/" + product.slug)).stock;
+  await ok("PUT", "/basket", customer, {
+    lines: [{ product: product._id, qty: 1 }],
+  });
+  const o = await ok("POST", "/orders", customer, {
+    address: address._id,
+    slot: slot._id,
+    key: randomUUID(),
+    method: "SIMULATED",
+  });
+  const route = "/orders/" + o._id;
+  await ok("POST", route + "/status", customer, { status: "CANCELLED" });
+  assert.equal(
+    (
+      await request("POST", route + "/status", customer, {
+        status: "CANCELLED",
+      })
+    ).status,
+    409,
+  );
+  assert.equal((await ok("GET", "/products/" + product.slug)).stock, before);
+  const refunds = (await ok("GET", "/refunds", admin)).filter(
+    (r) => r.order === o._id,
+  );
+  assert.equal(refunds.length, 1);
+  const endpoint = "/refunds/" + refunds[0]._id;
+  assert.equal(
+    (await request("PATCH", endpoint, admin, { status: "REJECTED" })).status,
+    409,
+  );
+  for (const status of ["APPROVED", "REFUNDED"])
+    await ok("PATCH", endpoint, admin, { status });
+  assert.equal((await ok("GET", route, customer)).status, "REFUNDED");
+});
+
+test("failed deliveries retry once and manual assignment enforces capacity and store", async () => {
+  const admin = auths.admin.access,
+    customer = auths.customer.access;
+  await ok("PUT", "/basket", customer, {
+    lines: [{ product: product._id, qty: 1 }],
+  });
+  const o = await ok("POST", "/orders", customer, {
+    address: address._id,
+    slot: slot._id,
+    key: randomUUID(),
+    method: "COD",
+  });
+  const route = "/orders/" + o._id;
+  for (const status of ["PREPARING", "PACKED"])
+    await ok("POST", route + "/status", admin, { status });
+  const partner = auths.delivery.user.id;
+  const filter = { _id: new mongoose.Types.ObjectId(partner) };
+  const assign = { status: "PARTNER_ASSIGNED", partner };
+  for (const change of [
+    { deliveryCapacity: 0 },
+    { deliveryCapacity: 5, deliveryStores: ["other"] },
+  ]) {
+    await db.collection("users").updateOne(filter, { $set: change });
+    assert.equal(
+      (await request("POST", route + "/status", admin, assign)).status,
+      409,
+    );
+  }
+  await db
+    .collection("users")
+    .updateOne(filter, { $set: { deliveryCapacity: 3, deliveryStores: [] } });
+  await ok("POST", route + "/status", admin, assign);
+  await ok("POST", route + "/assignment", auths.delivery.access, {
+    accept: true,
+  });
+  await ok("POST", route + "/status", auths.delivery.access, {
+    status: "DELIVERY_FAILED",
+  });
+  assert.equal(
+    (await request("POST", route + "/retry-delivery", customer)).status,
+    403,
+  );
+  await db
+    .collection("orders")
+    .updateOne(
+      { _id: new mongoose.Types.ObjectId(o._id) },
+      { $set: { slotEnd: new Date(Date.now() - 1000) } },
+    );
+  assert.equal(
+    (await request("POST", route + "/retry-delivery", admin)).status,
+    409,
+  );
+  const retrySlot = (
+    await db.collection("deliveryslots").insertOne({
+      start: new Date(Date.now() + 3600000),
+      store: "market",
+      label: "Retry slot",
+      capacity: 1,
+    })
+  ).insertedId;
+  await ok("POST", route + "/retry-delivery", admin, {
+    slot: String(retrySlot),
+  });
+  assert.equal(
+    (await db.collection("deliveryslots").findOne({ _id: retrySlot })).capacity,
+    0,
+  );
+  const retry = await ok("GET", route, admin);
+  assert.equal(retry.status, "PACKED");
+  assert.equal(retry.partner, undefined);
+  assert.equal(retry.accepted, false);
+  assert.equal(
+    (await request("POST", route + "/retry-delivery", admin)).status,
+    409,
+  );
+  await ok("POST", route + "/status", admin, assign);
+});
+
+test("quotes and substitutions use the slot's store and preserve the other store's stock", async () => {
+  const admin = auths.admin.access,
+    customer = auths.customer.access;
+  const east = "fixture-east";
+  const start = new Date(Date.now() + 86400000 * 2);
+  const slotId = (
+    await db
+      .collection("deliveryslots")
+      .insertOne({ start, label: "East", store: east, capacity: 4 })
+  ).insertedId.toString();
+  const alt = await ok("GET", "/products/replacement-papaya");
+  const original = await ok("GET", "/products/papaya");
+  const stock = {
+    code: "east",
+    store: east,
+    expires: new Date(Date.now() + 86400000 * 5),
+    delta: 2,
+  };
+  await ok("PUT", "/basket", customer, {
+    lines: [{ product: original._id, qty: 1 }],
+  });
+  assert.equal(
+    (await request("POST", "/quote", customer, { slot: slotId })).status,
+    409,
+  );
+  await ok("POST", "/inventory", admin, { ...stock, product: original._id });
+  await ok("POST", "/quote", customer, { slot: slotId });
+  const o = await ok("POST", "/orders", customer, {
+    address: {
+      label: "East",
+      line: "East test street",
+      store: east,
+      postcode: "3060801",
+    },
+    slot: slotId,
+    key: randomUUID(),
+    method: "COD",
+    substitution: "Contact me",
+  });
+  const route = "/orders/" + o._id;
+  await ok("POST", route + "/status", admin, { status: "PREPARING" });
+  await ok("POST", route + "/substitutions", admin, {
+    original: original._id,
+    alternative: alt._id,
+  });
+  const [proposal] = await ok("GET", route + "/substitutions", customer);
+  const choice = "/substitutions/" + proposal._id;
+  assert.equal(
+    (await request("PATCH", choice, customer, { accept: true })).status,
+    409,
+  );
+  await ok("POST", "/inventory", admin, { ...stock, product: alt._id });
+  await ok("PATCH", choice, customer, { accept: true });
+  assert.equal(
+    (await ok("GET", "/products/" + alt.slug + "?store=" + east)).stock,
+    1,
+  );
+  assert.equal(
+    (await ok("GET", "/products/" + original.slug + "?store=" + east)).stock,
+    2,
+  );
+  assert.equal((await ok("GET", "/products/" + alt.slug)).stock, alt.stock);
+});
+
+test("late capture restores the reservation and queues a single refund", async () => {
+  const customer = auths.customer.access;
+  const before = (await ok("GET", "/products/" + product.slug)).stock;
+  await ok("PUT", "/basket", customer, {
+    lines: [{ product: product._id, qty: 1 }],
+  });
+  const o = await ok("POST", "/orders", customer, {
+    address: address._id,
+    slot: slot._id,
+    key: randomUUID(),
+    method: "RAZORPAY",
+  });
+  await db.collection("orders").updateOne(
+    { _id: new mongoose.Types.ObjectId(o._id) },
+    {
+      $set: {
+        gatewayId: "order_late",
+        reserveUntil: new Date(Date.now() - 1000),
+      },
+    },
+  );
+  const payload = {
+    event: "payment.captured",
+    payload: {
+      payment: {
+        entity: {
+          order_id: "order_late",
+          id: "pay_late",
+          status: "captured",
+          currency: "NPR",
+          amount: o.total,
+        },
+      },
+    },
+  };
+  const sig = createHmac("sha256", secret)
+    .update(JSON.stringify(payload))
+    .digest("hex");
+  for (let i = 0; i < 2; i++)
+    assert.equal(
+      (
+        await request("POST", "/payments/webhook", null, payload, {
+          "x-razorpay-signature": sig,
+        })
+      ).status,
+      204,
+    );
+  const result = await ok("GET", "/orders/" + o._id, customer);
+  assert.equal(result.status, "REFUND_PENDING");
+  assert.equal(result.refundStatus, "REQUESTED");
+  assert.equal((await ok("GET", "/products/" + product.slug)).stock, before);
+});
+
+test("staff search spans pages and rejects missing, stale and self changes", async () => {
+  const t = auths.admin.access;
+  const users = db.collection("users");
+  const batch = Array.from({length:101},(_,i)=>({
+    name:"Test member "+String(i).padStart(3,"0"),email:"member"+i+"@fresh.example",role:"customer"
+  }));
+  await users.insertMany(batch);
+  try {
+    const first = await request("GET","/staff?q=Test%20member",t);
+    assert.equal(first.data.length,100);
+    assert.equal(first.body.meta.hasMore,true);
+    const next = await request("GET","/staff?q=Test%20member&page=2",t);
+    assert.equal(next.body.meta.hasMore,false);
+    const [last]=await ok("GET","/staff?q=MEMBER100%40fresh.example",t);
+    assert.equal(last.id,next.data[0].id);
+    assert.equal(last.email,"m***@fresh.example");
+    assert.equal((await request("PATCH","/staff/"+last.id,t,{role:"admin",previousRole:"support"})).status,409);
+    assert.equal((await request("PATCH","/staff/"+auths.admin.user.id,t,{role:"customer"})).status,409);
+    assert.equal((await request("PATCH","/staff/"+new mongoose.Types.ObjectId(),t,{role:"warehouse"})).status,404);
+    assert.equal((await users.findOne({email:batch[100].email})).role,"customer");
+  } finally { await users.deleteMany({email:{$in:batch.map(u=>u.email)}}); }
+});
+
+test("public saved product lookup includes the selected pack and hides archived products", async () => {
+  const pack = await ok("GET","/products/gala-apples-250g");
+  const body = {ids:[pack._id, product._id]};
+  const result = await request("POST","/products/saved?limit=1",null,body);
+  assert.equal(result.body.meta.total,2);
+  const next = await ok("POST","/products/saved?limit=1&page=2",null,body);
+  assert.deepEqual(new Set([result.data[0]._id,next[0]._id]),new Set(body.ids));
+  assert.deepEqual(await ok("POST","/products/saved",null,{ids:[]}),[]);
+  const hidden = await db.collection("products").findOne({active:false});
+  assert.ok(hidden);
+  assert.deepEqual(await ok("POST","/products/saved",null,{ids:[String(hidden._id)]}),[]);
+  const offers = await request("GET","/products?offers=true&page=2&limit=16");
+  assert.equal(offers.data.length,16);
+  assert.ok(offers.data.every(p=>p.original>p.price && !p.parent));
+});
+
+test("API inventory lists the real customer and staff paths separately", async () => {
+  const {paths} = (await request("GET", "/openapi.json")).body;
+  for (const path of ["/auth/refresh","/auth/staff/refresh","/auth/logout","/auth/staff/logout","/products/saved"]) {
+    assert.ok(paths[path]?.post, path);
+  }
+  for (const path of ["/admin/dashboard","/admin/analytics","/admin/orders/{id}","/admin/payments"]) {
+    assert.ok(paths[path]?.get,path);
+  }
+  assert.ok(!Object.keys(paths).some(path=>path.includes(",")));
 });

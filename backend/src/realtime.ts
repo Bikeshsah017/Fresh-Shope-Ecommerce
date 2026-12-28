@@ -36,7 +36,28 @@ export function sockets(server: Http) {
     const uid = String(s.data.u._id);
     s.join("user:" + uid);
     const disconnect = setTimeout(() => s.disconnect(true), 900000);
-    s.on("disconnect", () => clearTimeout(disconnect));
+    async function closeDisconnectedCalls() {
+      const filter = {
+        status: { $in: ["ringing", "active"] },
+        $or: [{ callerSocket: s.id }, { recipientSocket: s.id }],
+      };
+      for (const call of await Call.find(filter)) {
+        const ended = await Call.findOneAndUpdate(
+          { ...filter, _id: call._id },
+          { status: "ended", ended: new Date() },
+        );
+        if (ended)
+          io.to("user:" + call.caller)
+            .to("user:" + call.recipient)
+            .emit("call:end", { id: String(call._id) });
+      }
+    }
+    s.on("disconnect", () => {
+      clearTimeout(disconnect);
+      void closeDisconnectedCalls().catch(() =>
+        console.error("Call cleanup failed"),
+      );
+    });
     let windowAt = Date.now(),
       count = 0;
     function event(name: string, handler: (v: any, u: any) => Promise<any>) {
@@ -119,7 +140,7 @@ export function sockets(server: Http) {
       });
       if (
         !order ||
-        (!["admin", "warehouse","dispatch"].includes(u.role) &&
+        (!["admin", "warehouse", "dispatch"].includes(u.role) &&
           ![String(order.user), String(order.partner)].includes(uid))
       )
         fail(403, "Tracking unavailable.");
@@ -253,10 +274,24 @@ export function sockets(server: Http) {
       const c = await Call.create({
         ...v,
         caller: u._id,
+        callerSocket: s.id,
         recipient,
         status: "ringing",
       });
-      io.to("user:" + recipient).emit("call:invite", c);
+      const invite = {
+        _id: c._id,
+        room: c.room,
+        video: c.video,
+        caller: c.caller,
+        recipient: c.recipient,
+        status: c.status,
+        createdAt: c.createdAt,
+      };
+      if (!s.connected) {
+        await closeDisconnectedCalls();
+        return;
+      }
+      io.to("user:" + recipient).emit("call:invite", invite);
       const timer = setTimeout(async () => {
         const missed = await Call.findOneAndUpdate(
           { _id: c._id, status: "ringing" },
@@ -272,7 +307,7 @@ export function sockets(server: Http) {
             io.to("user:" + p).emit("call:end", { id: c._id });
       }, 30000);
       timer.unref();
-      return c;
+      return invite;
     });
     for (const name of [
       "call:accept",
@@ -290,16 +325,32 @@ export function sockets(server: Http) {
         });
         if (!c) fail(403, "Call unavailable.");
         const list = await membership(c.room, u);
-        if (name === "call:accept" || name === "call:reject") {
-          if (String(c.recipient) !== uid || c.status !== "ringing")
+        if (
+          name === "call:accept" ||
+          name === "call:reject" ||
+          name === "call:end"
+        ) {
+          const answer = name !== "call:end";
+          if (answer && (String(c.recipient) !== uid || c.status !== "ringing"))
             fail(403, "Call unavailable.");
-          c.status = name === "call:accept" ? "active" : "rejected";
-        } else if (name === "call:end") {
-          c.status = "ended";
-          c.ended = new Date();
+          const update =
+            name === "call:accept"
+              ? { status: "active", recipientSocket: s.id }
+              : { status: answer ? "rejected" : "ended", ended: new Date() };
+          const result = await Call.updateOne(
+            {
+              _id: c._id,
+              status: answer ? "ringing" : { $in: ["ringing", "active"] },
+            },
+            update,
+          );
+          if (!result.matchedCount) fail(409, "Call already ended.");
+          if (!s.connected) {
+            await closeDisconnectedCalls();
+            return;
+          }
         } else if (c.status !== "active")
           fail(409, "Call has not been accepted.");
-        await c.save();
         for (const p of list.filter((p) => p !== uid))
           io.to("user:" + p).emit(name, {
             id: String(c._id),
@@ -308,7 +359,9 @@ export function sockets(server: Http) {
           });
       });
   });
-  const watch = Notice.watch([{$match:{operationType:"insert"}}], { fullDocument: "updateLookup" });
+  const watch = Notice.watch([{ $match: { operationType: "insert" } }], {
+    fullDocument: "updateLookup",
+  });
   watch.on("change", (e: any) => {
     if (e.fullDocument)
       io.to("user:" + e.fullDocument.user).emit("notification", e.fullDocument);
