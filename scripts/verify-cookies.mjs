@@ -61,6 +61,14 @@ export async function verifyCookies({
       await account.getByRole("link", { name: "Sign in", exact: true }).click();
       await page.waitForURL(store + "/login");
     }
+    // React Router updates the URL before it replaces the keyed signup form.
+    // Wait for the login-only controls so neither field is filled on the old form.
+    await account.getByRole("heading", { name: "Welcome back" }).waitFor();
+    const signIn = account.getByRole("button", {
+      name: "Sign in",
+      exact: true,
+    });
+    await signIn.waitFor();
     const connected =
       local && socketOrigin
         ? page.waitForEvent("websocket", (socket) =>
@@ -71,11 +79,25 @@ export async function verifyCookies({
               ),
           )
         : undefined;
-    await page.getByLabel("Email address").fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(password);
+    const emailField = account.getByLabel("Email address");
+    const passwordField = account.getByLabel("Password", { exact: true });
+    await emailField.fill(email);
+    await passwordField.fill(password);
+    assert(
+      (await emailField.inputValue()) === email,
+      "Login email was cleared",
+    );
+    assert(
+      (await passwordField.inputValue()) === password,
+      "Login password was cleared",
+    );
+    assert(
+      await account.locator("form").evaluate((form) => form.checkValidity()),
+      "Invalid sign-in form",
+    );
     const [login] = await Promise.all([
       page.waitForResponse((r) => r.url() === store + "/api/v1/auth/login"),
-      page.getByRole("button", { name: "Sign in", exact: true }).click(),
+      signIn.click(),
     ]);
     assert.equal(login.status(), 200, "Administrator login failed");
     await page.waitForURL(
