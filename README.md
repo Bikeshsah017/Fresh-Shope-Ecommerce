@@ -135,7 +135,7 @@ docs/                System design, API reference and deployment runbook
 Dockerfile           Combined image for local Docker checks
 backend/Dockerfile   API-only image for Render Free
 render.yaml          Render web service and private settings
-vercel.ts            Public site build and routing
+vercel.json          Public site build and routing
 docker-compose.yml   Local replica set, Redis and application
 TASKS.md             Acceptance status and remaining work
 ```

@@ -39,9 +39,9 @@ Copy the service URL ending in `.onrender.com`. Open that URL followed by `/read
 ### 3. Deploy both React apps on Vercel
 
 1. Go to [Vercel New Project](https://vercel.com/new) on **Hobby** and import this GitHub repository. Keep the **Root Directory** at the repository root (`./`). Select **Other** if asked for a framework. Keep build overrides off.
-2. Add one environment variable, `VITE_SOCKET_URL`. Paste the full Render URL, for example `https://fresh-shops-api-example.onrender.com`, without a trailing slash or `/ready`. This URL is public. Keep the database URI, signing secret and passwords out of Vercel and Git.
+2. The API rewrite in [vercel.json](../vercel.json) points to `https://fresh-shope-backend.onrender.com`. The build uses that same address for Socket.IO. No Vercel variables are required. If you already set `VITE_SOCKET_URL`, use that exact origin without a trailing slash. Keep all passwords, the database URI and the signing secret on Render.
 3. Choose **Deploy**. Copy the stable production domain with `https://` and no trailing slash, for example `https://your-project.vercel.app`. Use the production domain for sign-in. Preview domains are excluded.
-4. [vercel.ts](../vercel.ts) runs `npm run build:vercel`, publishes `frontend/dist`, and [proxies](https://vercel.com/docs/routing/rewrites) `/api/*` to Render. Customer and staff sessions use separate first-party cookies on the Vercel site. Socket.IO connects directly to Render. Leave `VITE_API_URL`, `VITE_STOREFRONT_URL`, and `VITE_ADMIN_URL` unset. Redeploy Vercel if the Render URL changes.
+4. [vercel.json](../vercel.json) runs `npm run build:vercel`, publishes `frontend/dist`, and [proxies](https://vercel.com/docs/routing/rewrites) `/api/*` to Render. Customer and staff sessions use separate first-party cookies on the Vercel site. Socket.IO connects directly to Render. Leave `VITE_API_URL`, `VITE_STOREFRONT_URL`, and `VITE_ADMIN_URL` unset. If the Render URL changes, change the origin in the first rewrite, keep the `/api/:path*` suffix, remove any old `VITE_SOCKET_URL` override and redeploy.
 
 ### 4. Connect the sites and check sign-in
 
@@ -53,7 +53,7 @@ Copy the service URL ending in `.onrender.com`. Open that URL followed by `/read
 
 ### Verification
 
-For a local split-host check, start the development replica set on port 27018, run `npm run build -w backend`, set `VITE_SOCKET_URL=https://api.fresh.test:4463` for `npm run build:vercel`, then run `node scripts/verify-split.mjs`. It uses local HTTPS, a temporary database, ports 4463 and 4464, OpenSSL and Playwright Chromium. Use `PLAYWRIGHT_CHANNEL=chrome` for installed Chrome. Clear the test URL and run `npm run build` before the regular browser suite. The separate `node scripts/verify-docker.mjs` check uses the local combined image and tests a database restore.
+For a local split-host check, start the development replica set on port 27018, run `npm run build -w backend`, set `VITE_SOCKET_URL=https://api.fresh.test:4463` for `npm run build:sites`, then run `node scripts/verify-split.mjs`. It uses local HTTPS, a temporary database, ports 4463 and 4464, OpenSSL and Playwright Chromium. Use `PLAYWRIGHT_CHANNEL=chrome` for installed Chrome. Clear the test URL and run `npm run build` before the regular browser suite. The separate `node scripts/verify-docker.mjs` check uses the local combined image and tests a database restore.
 
 For a hosted check, set `CLIENT_URL` to the Vercel origin and `VITE_SOCKET_URL` to the Render origin. Set `VERIFY_EMAIL` and `VERIFY_PASSWORD` privately for a test administrator and run `node scripts/verify-cookies.mjs`. Remove those credentials afterwards. Check customer registration separately.
 

@@ -16,7 +16,8 @@ jobs:
       - run: npm run e2e
       - run: node scripts/verify-docker.mjs
       - run: docker build -f backend/Dockerfile -t fresh-render-api .
-      - run: npm run build:vercel
+      - run: node scripts/build-vercel.mjs --check
+      - run: npm run build:sites
         env:
           VITE_SOCKET_URL: https://api.fresh.test:4463
       - run: node scripts/verify-split.mjs
