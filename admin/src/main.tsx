@@ -186,7 +186,7 @@ function Portal() {
 }
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={cache}>
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "") || "/"}>
       <Provider>
         <Portal />
       </Provider>

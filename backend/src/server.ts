@@ -8,7 +8,6 @@ import swagger from "swagger-ui-express";
 import { specification } from "./openapi.js";
 import path from "node:path";
 import { access } from "node:fs/promises";
-import { isIP } from "node:net";
 import { services, background } from "./services.js";
 import express from "express";
 import { createServer } from "node:http";
@@ -29,16 +28,7 @@ await migrateMarket();
 await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
 const app = express();
 app.disable("x-powered-by");
-if (prod && process.env.RAILWAY_SERVICE_ID) {
-  // Railway's edge supplies X-Real-IP. Ignore any client-supplied forwarding chain.
-  app.set("trust proxy", 1);
-  app.use((req, _res, next) => {
-    const ip = req.get("X-Real-IP");
-    if (ip && isIP(ip)) req.headers["x-forwarded-for"] = ip;
-    else delete req.headers["x-forwarded-for"];
-    next();
-  });
-}
+if (prod && process.env.RENDER === "true") app.set("trust proxy", 1);
 app.use("/api", (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();

@@ -5,7 +5,7 @@ import jwt from "jsonwebtoken";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { User, Token } from "./models.js";
-import { cfg, origins, prod, staffOrigins } from "./config.js";
+import { cfg, origins, prod, singleOrigin, staffOrigins } from "./config.js";
 export function fail(status: number, message: string): never {
   throw Object.assign(new Error(message), { status });
 }
@@ -61,7 +61,7 @@ export function allow(...roles: string[]): RequestHandler {
 const cookie = {
   httpOnly: true,
   secure: prod,
-  sameSite: (prod ? "none" : "lax") as "none" | "lax",
+  sameSite: (prod && !singleOrigin ? "none" : "lax") as "none" | "lax",
   path: "/api/v1/auth",
 };
 async function issue(
@@ -163,14 +163,20 @@ accounts.get("/portals", (req, res) => {
 accounts.use((req, res, next) => {
   res.locals.staffPortal = req.path.startsWith("/staff/");
   const origin = req.get("origin");
-  if (origin && res.locals.staffPortal !== staffOrigins.includes(origin))
+  if (singleOrigin) {
+    if (origin && origin !== cfg.CLIENT_URL) fail(403, "Invalid portal origin.");
+    if (res.locals.staffPortal !== (req.get("X-Fresh-App") === "staff"))
+      fail(403, "Use the correct sign-in portal.");
+  } else if (origin && res.locals.staffPortal !== staffOrigins.includes(origin))
     fail(403, "Use the correct sign-in portal.");
   res.locals.storefront =
     !res.locals.staffPortal && req.get("X-Fresh-App") === "storefront";
   res.locals.mainSignIn =
     res.locals.storefront &&
     ["/login", "/register"].includes(req.path);
-  res.locals.staffOrigin = matchingOrigin(staffOrigins, origin);
+  res.locals.staffOrigin = singleOrigin
+    ? cfg.CLIENT_URL + "/staff/"
+    : matchingOrigin(staffOrigins, origin);
   res.locals.sessionCookie = res.locals.staffPortal
     ? "fresh_staff_session"
     : "fresh_session";

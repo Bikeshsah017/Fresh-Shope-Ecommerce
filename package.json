@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "concurrently -k \"npm run dev -w backend\" \"npm run dev -w frontend\" \"npm run dev -w admin\"",
     "build": "npm run build --workspaces --if-present",
+    "build:vercel": "npm run build -w frontend && npm run build -w admin -- --base=/staff/ --outDir=../frontend/dist/staff",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "seed": "npm run seed -w backend",
     "test": "npm run test -w backend",

@@ -4,9 +4,9 @@
 
 Fresh Shope is a grocery marketplace with a React storefront, an Express API, persistent MongoDB inventory and dedicated customer, administrator, warehouse, delivery and support workflows. The local market uses NPR, Kathmandu Valley delivery postcodes and scheduled delivery slots. The default seed contains 64 grocery lines across eight departments and 32 additional pack-size SKUs. Every seeded product has its own locally bundled generated grocery photo. Alternate pack sizes share the corresponding product photo.
 
-## Deploy on Railway with MongoDB Atlas
+## Deploy for practice on Render, Vercel and MongoDB Atlas
 
-Connect the repository root to one Railway service. The root Dockerfile builds both React apps and the API. Point two HTTPS subdomains of the same domain at that service, one for customers and one for staff. Set the health check to `/ready`. No email service is required. The [deployment guide](docs/DEPLOYMENT.md) covers Atlas access, secrets, the initial administrator and staging checks.
+Follow the [four deployment steps](docs/DEPLOYMENT.md#free-practice-deployment). Render Free runs the API and Socket.IO. Vercel Hobby hosts the shop at `/` and staff at `/staff` in one project. Both use `/login` with email and password. Keep all database and login secrets on Render. Use test data only.
 
 ## Run locally
 
@@ -132,7 +132,10 @@ tests/browser/       Playwright checkout, layout, chat, GPS and media tests
 scripts/             Environment setup, replica-set setup and isolated browser fixtures
 docs/                System design, API reference and deployment runbook
 .github/workflows/   CI checks
-Dockerfile           Railway production image for both sites and the API
+Dockerfile           Combined image for local Docker checks
+backend/Dockerfile   API-only image for Render Free
+render.yaml          Render web service and private settings
+vercel.ts            Public site build and routing
 docker-compose.yml   Local replica set, Redis and application
 TASKS.md             Acceptance status and remaining work
 ```

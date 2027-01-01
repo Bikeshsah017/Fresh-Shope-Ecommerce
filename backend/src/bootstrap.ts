@@ -8,7 +8,7 @@ import { ensureMarketSlots } from "./deliverySlots.js";
 import { Batch, Product, User } from "./models.js";
 import { migrateMarket } from "./nepal.js";
 
-// Operator-only, never invoked on server startup. Never promote an existing user.
+// Explicit opt-in on Render or by manual invocation. Never promote an existing user.
 async function bootstrap() {
   if (!prod) throw Error("Use the development seed outside production.");
   const email = z

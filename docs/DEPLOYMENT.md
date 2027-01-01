@@ -4,39 +4,58 @@
 
 Run the README setup commands. Use either the native Windows replica set or Docker MongoDB on port 27018. Starting both on the same port fails. `docker compose up -d --build` runs the complete stack after `node scripts/setup.mjs`. Seed the container with `docker compose exec backend node dist/seed.js`. Generated account files are inside the backend container's `.local` directory. Mount a private volume if they need to survive replacement.
 
-## Railway and MongoDB Atlas
+## Free practice deployment
 
-The root [Dockerfile](../Dockerfile) builds the storefront, staff portal and Express API together. Run **one Railway service with one replica**. It serves both React apps on different hostnames and handles API and Socket.IO requests on either hostname. Login and staff cookie refresh use the storefront host. Use two HTTPS subdomains of the same domain to keep that cookie available in browsers that block third-party cookies.
+Use one [Render Free web service](https://render.com/docs/free), one [Vercel Hobby project](https://vercel.com/docs/plans/hobby), and your existing free Atlas cluster. Use sample orders and test data only. [Vercel Hobby](https://vercel.com/legal/terms) is for personal or non-commercial use. Stop if a dashboard asks for a paid upgrade. Render Free sleeps after 15 idle minutes. The first request after sleep can take about a minute. Background work pauses while the service sleeps.
 
-1. Create an [Atlas replica set](https://www.mongodb.com/docs/atlas/connect-to-database-deployment/) supporting transactions and change streams. Create a database user with read/write access to the application database. Use separate clusters or databases and credentials for staging and production. Copy the driver URI, URL-encode special characters in credentials and put the database name before the query string. Set up backups before connecting an existing store.
-2. Create a Railway service from the GitHub repository. Leave the root directory at the repository root. Use [Dockerfile detection](https://docs.railway.com/builds/dockerfiles) and leave build and start overrides empty. Do not import the local Compose stack. The image starts from /market/backend and listens on the PORT Railway provides. Set the [HTTP health check](https://docs.railway.com/deployments/healthchecks) to /ready. Keep the service running for sockets, reservations and database change streams.
-3. Add [both custom domains](https://docs.railway.com/networking/domains/working-with-domains) to this service and follow Railway's DNS instructions. Both should target the same application port. Use the exact lowercase HTTPS origins below with no paths or trailing slashes. The app returns 404 for pages requested on unconfigured hosts. Health checks work independently of the hostname.
-4. Allow the service's outbound IP addresses in the Atlas project network access list. Railway provides [static outbound IPs](https://docs.railway.com/networking/static-outbound-ips) on Pro. Enable the feature, add the displayed IP to Atlas and redeploy. If egress changes, arrange stable egress or update the allowlist before deploying. The public website's DNS address is not the outbound address.
-5. Set service variables in Railway, replacing every example. Keep credentials out of source control and browser settings.
+### 1. Prepare MongoDB Atlas
 
-| Railway variable | Value |
+Keep the cluster name (for example, **Cluster0**). The database inside it will be called `fresh_shope`. Use a new empty database for this guide. For a legacy inventory, check the currency before migration. Prices default to NPR paisa. Only set `INITIAL_CATALOG_CURRENCY=INR` on first startup for an entirely INR catalog that has never been migrated. Back up existing data before using a database that already contains orders or inventory.
+
+1. In Atlas, create a password database user with read and write permissions for `fresh_shope`. Store the password privately. Use a new password if one was ever shared.
+2. Choose **Connect > Drivers > Node.js**. Copy the connection string. Keep the hostname that Atlas gives you. Replace the password placeholder, URL-encoding any reserved characters. Put the database name after the final slash and before the question mark. Preserve any other options Atlas supplies.
+3. The following is a template. Replace the username, password and host privately in Render.
+
+```text
+mongodb+srv://USERNAME:PASSWORD@YOUR-CLUSTER.mongodb.net/fresh_shope?retryWrites=true&w=majority
+```
+
+### 2. Create the backend on Render
+
+Open the prepared Blueprint if you have one. Otherwise choose **New > Blueprint** in Render, select this GitHub repository, branch `main`, and the root [render.yaml](../render.yaml). Keep exactly **one Free web service**. It uses [backend/Dockerfile](../backend/Dockerfile) with the repository root as its build context. Render supplies the port and generates a private signing secret.
+
+Fill in the three requested settings in Render only.
+
+| Render setting | What to enter |
 | --- | --- |
-| NODE_ENV | production (image default) |
-| MONGODB_URI | `mongodb+srv://USER:PASSWORD@cluster.example.net/fresh_shope?retryWrites=true&w=majority` |
-| JWT_ACCESS_SECRET | A stable random secret of at least 32 characters. Generate one privately with `node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"`. |
-| CLIENT_URL | `https://shop.example.com` |
-| STAFF_CLIENT_ORIGINS | `https://staff.example.com` |
+| `MONGODB_URI` | Your full Atlas string from step 1 |
+| `CLIENT_URL` | Temporarily enter `https://setup.invalid` until step 4 |
+| `BOOTSTRAP_ADMIN_PASSWORD` | A new private password of 16 to 128 characters for your shop administrator, different from the database password |
 
-Leave PORT, CORS_ALLOWED_ORIGINS, WEB_DIST, STAFF_DIST and the Vite API, socket and portal URL settings unset. The image uses same-origin API paths and automatically allows the two configured origins. The optional VITE_* settings for maps and Firebase are public Docker build arguments. Rebuild after changing them. Keep provider secrets in runtime variables. Redis is optional for one replica. Without it, queued order email and push jobs are disabled.
+Apply the Blueprint. As soon as the service appears, open **Connect > Outbound**. Copy each [Render outbound IP range](https://render.com/docs/outbound-ip-addresses) into the Atlas project's [IP Access List](https://www.mongodb.com/docs/atlas/security/ip-access-list/). The IP of your computer only covers local access. Avoid opening access to the whole internet. If the first deployment timed out, deploy the latest commit again once Atlas shows the ranges as active.
 
-## First production start
+Copy the service URL ending in `.onrender.com`. Open that URL followed by `/ready` and expect `{"ready":true}`. The API root can return 404. In the logs look for `Production setup complete.` Setup runs once on a fresh database and cannot reset an existing administrator. For a previously initialized database, omit the bootstrap password and use the existing administrator. Never run the development seed on Atlas.
 
-1. Back up existing data before starting the API. New and imported prices default to NPR paisa. Only for a fully legacy INR catalog without the `kathmandu-npr-v1` marker, set `INITIAL_CATALOG_CURRENCY=INR` before the first startup. This multiplies existing product prices and coupon thresholds by 1.6 once. Remove the setting afterwards. For a mixed catalog, review and convert individual records separately. Already migrated databases retain their prices. Check any previous mispricing against a backup.
-2. Leave SMTP settings and `RESEND_API_KEY` unset. Customers register and sign in with an email address and password. Addresses remain unverified, so confirm a person's identity before granting staff permissions. There is no OTP, verification link or password reset email for sign-in. Accounts that previously used only Google sign-in need a password before switching. Keep the administrator password in a password manager.
-3. For a **new installation** set `BOOTSTRAP_DATABASE` to the database name from the URI and `BOOTSTRAP_ADMIN_PASSWORD` to a random password of 16–128 characters. The initial login name defaults to `admin@fresh.invalid` and needs no mailbox. You can override it with `BOOTSTRAP_ADMIN_EMAIL` before the first setup. Existing accounts are unchanged. Leave `BOOTSTRAP_CATALOG` unset for an empty catalog and add products from the staff dashboard. See [the example](catalog.example.json) for optional catalog imports.
-4. Use a temporary Railway pre-deploy command `node dist/bootstrap.js` in the service with the variables from step 3. Remove the command and all BOOTSTRAP_* variables after success and redeploy. For an optional catalog, supply the file in the one-off environment. Local files and runtime volumes are unavailable to the pre-deploy command. The initial account and optional catalog are inserted in one transaction. Conflicts abort the insert. A completed setup cannot reset credentials or replenish stock. Make subsequent changes in the staff portal. Keep the development seed disabled in production.
-5. Configure an OSRM-compatible `ROUTING_API_URL` and Photon-compatible `GEOCODING_API_URL` with Nepal coverage. Use HTTPS base URLs without query parameters. If required, set `ROUTING_TOKEN` and `GEOCODING_TOKEN` as server-side bearer tokens. Verify the dispatch point, address search, reverse lookup and road route with a staging order. Without providers the app keeps manual entry and omits road routes.
+### 3. Deploy both React apps on Vercel
 
-## Release verification
+1. Go to [Vercel New Project](https://vercel.com/new) on **Hobby** and import this GitHub repository. Keep the **Root Directory** at the repository root (`./`). Select **Other** if asked for a framework. Keep build overrides off.
+2. Add one environment variable, `VITE_SOCKET_URL`. Paste the full Render URL, for example `https://fresh-shops-api-example.onrender.com`, without a trailing slash or `/ready`. This URL is public. Keep the database URI, signing secret and passwords out of Vercel and Git.
+3. Choose **Deploy**. Copy the stable production domain with `https://` and no trailing slash, for example `https://your-project.vercel.app`. Use the production domain for sign-in. Preview domains are excluded.
+4. [vercel.ts](../vercel.ts) runs `npm run build:vercel`, publishes `frontend/dist`, and [proxies](https://vercel.com/docs/routing/rewrites) `/api/*` to Render. Customer and staff sessions use separate first-party cookies on the Vercel site. Socket.IO connects directly to Render. Leave `VITE_API_URL`, `VITE_STOREFRONT_URL`, and `VITE_ADMIN_URL` unset. Redeploy Vercel if the Render URL changes.
 
-Run `node scripts/verify-docker.mjs` with Docker Compose, OpenSSL, npm dependencies and Playwright Chromium installed. Set `PLAYWRIGHT_CHANNEL=chrome` for installed Chrome and `OPENSSL` to override the binary. The script uses loopback ports 4463–4464, temporary TLS material, a unique Compose project, synthetic data and no hosted credentials. It builds the Railway image, checks readiness and two-field registration without email delivery, bootstraps the store, restores a MongoDB archive into a second database, compares indexes and records, and exercises login across two local HTTPS hostnames. The script removes its disposable stack at exit.
+### 4. Connect the sites and check sign-in
 
-After deploying staging, set `CLIENT_URL`, a single `STAFF_CLIENT_ORIGINS`, `VERIFY_EMAIL` and `VERIFY_PASSWORD` in a private process environment. Run `node scripts/verify-cookies.mjs` with a staging admin. This tests the sign-in redirect, cookie flags, refresh on reload and logout using the actual certificates. Clear the test credentials afterwards. Repeat the customer flow in target browsers. The local archive test does not establish that a hosted snapshot is recoverable. Restore a staging snapshot into a separate cluster and reconcile orders, prices, allocations and indexes before launch.
+1. In Render open **Environment**. Replace `https://setup.invalid` in `CLIENT_URL` with your exact Vercel production URL. After setup succeeds, remove `BOOTSTRAP_ADMIN_PASSWORD`. Save and redeploy. Leave `SINGLE_ORIGIN=true` and keep `STAFF_CLIENT_ORIGINS` and `CORS_ALLOWED_ORIGINS` unset.
+2. Open the Vercel URL followed by `/api/v1/auth/portals`. The storefront value should be your Vercel URL. If you see the temporary address, check the Render deployment and environment.
+3. Open `/login` on Vercel. Sign in as `admin@fresh.invalid` with the administrator password from step 2. You should reach `/staff/admin`. Reload and confirm the dashboard stays open. Add products and opening stock there. The initial catalog is empty.
+4. Sign out. Choose **Create account** and test a customer email and password (at least 10 characters). There is no OTP or mailbox setup. Keep your password safe because there is no email reset. Only assign staff roles after checking the person's identity.
+5. Keep payments, mail and Redis unset for practice. The store supports cash on delivery. If routing and geocoding services are unset, use manual address entry. Use only test data.
+
+### Verification
+
+For a local split-host check, start the development replica set on port 27018, run `npm run build -w backend`, set `VITE_SOCKET_URL=https://api.fresh.test:4463` for `npm run build:vercel`, then run `node scripts/verify-split.mjs`. It uses local HTTPS, a temporary database, ports 4463 and 4464, OpenSSL and Playwright Chromium. Use `PLAYWRIGHT_CHANNEL=chrome` for installed Chrome. Clear the test URL and run `npm run build` before the regular browser suite. The separate `node scripts/verify-docker.mjs` check uses the local combined image and tests a database restore.
+
+For a hosted check, set `CLIENT_URL` to the Vercel origin and `VITE_SOCKET_URL` to the Render origin. Set `VERIFY_EMAIL` and `VERIFY_PASSWORD` privately for a test administrator and run `node scripts/verify-cookies.mjs`. Remove those credentials afterwards. Check customer registration separately.
 
 ## Admin console verification
 
@@ -47,7 +66,7 @@ With MongoDB running, use `npm run lint`, `npm run typecheck`, `npm test` and `n
 | Configuration | Function and validation |
 | --- | --- |
 | RAZORPAY_MODE, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET | Production defaults to off. Use test with rzp_test_ credentials on a separate staging database. Register HTTPS /api/v1/payments/webhook for payment.captured and payment.failed. Test checkout, signature rejection, webhook replay, expiry and refunds. The API supplies the public key. Keep secrets server-side. |
-| RESEND_API_KEY and SMTP_FROM, or SMTP settings | Optional order notifications to previously verified addresses. Requires Redis. [Railway limits SMTP](https://docs.railway.com/networking/outbound-networking) to Pro and above. |
+| RESEND_API_KEY and SMTP_FROM, or SMTP settings | Optional order notifications to previously verified addresses. Requires Redis. Leave disabled on Free. |
 | REDIS_URL | BullMQ retry/backoff jobs, Socket.IO adapter, short-lived GPS records. Use persistent Redis with a no-eviction queue policy. |
 | CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET | Optional provider for the legacy image-only endpoint. The admin product form stores photos in MongoDB and needs no image-provider credentials. Allow multipart requests up to 3 MiB through your reverse proxy. Chat images use private storage and authenticated retrieval. |
 | FIREBASE_PROJECT_ID, GOOGLE_APPLICATION_CREDENTIALS | Firebase Admin sends optional notifications to registered tokens. The API accepts authenticated POST /push with a token. Set VITE_FIREBASE_CONFIG to the Firebase web configuration JSON and VITE_FIREBASE_VAPID_KEY to the public web-push key. Enable browser notifications from the Notifications page. |

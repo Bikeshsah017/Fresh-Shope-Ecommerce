@@ -72,7 +72,7 @@ On 27 December 2026, all 21 API and unit tests and 8 Chrome scenarios passed aga
 - [ ] Verify configured Razorpay test checkout, refund reconciliation and public webhook delivery using a merchant test account.
 - [ ] Verify optional SMTP, Cloudinary, Firebase, AI, OSRM and TURN against operator-selected services.
 - [ ] Exercise Redis jobs, multi-instance fan-out and reconnects under load.
-- [ ] Deploy Railway staging with MongoDB Atlas, verify browser cookies on the real domains and restore an Atlas backup.
+- [ ] Deploy Render and Vercel staging with MongoDB Atlas, verify browser cookies on the real domains and restore an Atlas backup.
 - [ ] Test real cameras, microphones, mobile location permissions and connectivity across different networks.
 
 ## Remaining product scope

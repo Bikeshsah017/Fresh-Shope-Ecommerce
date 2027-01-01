@@ -52,9 +52,8 @@ export function enterWorkspace(data: { workspace?: string; home?: string }) {
     /^[/](?:orders[/][a-f0-9]{24}|account|dashboard|admin)(?:[?#]|$)/.test(
       requested,
     );
-  location.assign(
-    new URL(valid ? requested : data.home || "/dashboard", data.workspace).href,
-  );
+  const route = valid ? requested : data.home || "/dashboard";
+  location.assign(new URL(route.slice(1), data.workspace).href);
   return true;
 }
 let access = "";

@@ -15,7 +15,7 @@ services:
     build: .
     environment:
       PORT: 8080
-      RAILWAY_SERVICE_ID: local-verification
+      RENDER: "true"
       MONGODB_URI: mongodb://mongo:27017/release_check?replicaSet=rs0
       REDIS_URL: redis://redis:6379
       JWT_ACCESS_SECRET: ${VERIFY_SECRET:?Use node scripts/verify-docker.mjs}

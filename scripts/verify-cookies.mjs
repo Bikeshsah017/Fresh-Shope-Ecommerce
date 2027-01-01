@@ -6,6 +6,7 @@ export async function verifyCookies({
   store,
   staff,
   api,
+  socketOrigin,
   email,
   password,
   local = false,
@@ -29,15 +30,17 @@ export async function verifyCookies({
     const page = await context.newPage();
     async function checkPortal(title) {
       assert((await page.title()).includes(title));
-      const result = await page.evaluate(async () => {
+      const result = await page.evaluate(async (origin) => {
         const missing = await fetch("/api/missing");
-        const handshake = await fetch("/socket.io/?EIO=4&transport=polling");
+        const handshake = await fetch(
+          origin + "/socket.io/?EIO=4&transport=polling",
+        );
         return {
           status: missing.status,
           type: missing.headers.get("content-type"),
           handshake: await handshake.text(),
         };
-      });
+      }, socketOrigin || "");
       assert.equal(result.status, 404);
       assert.match(result.type, /application\/json/);
       assert.match(result.handshake, /^0\{"sid":/);
@@ -51,22 +54,49 @@ export async function verifyCookies({
     assert.equal(await account.locator("input").count(), 2);
     if (local) {
       await account.getByRole("link", { name: "Create account" }).click();
-      await account.getByRole("heading", { name: "Create your account" }).waitFor();
+      await account
+        .getByRole("heading", { name: "Create your account" })
+        .waitFor();
       assert.equal(await account.locator("input").count(), 2);
       await account.getByRole("link", { name: "Sign in", exact: true }).click();
       await page.waitForURL(store + "/login");
     }
+    const connected =
+      local && socketOrigin
+        ? page.waitForEvent("websocket", (socket) =>
+            socket
+              .url()
+              .startsWith(
+                socketOrigin.replace("https:", "wss:") + "/socket.io/",
+              ),
+          )
+        : undefined;
     await page.getByLabel("Email address").fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.waitForURL(staff + "/admin");
+    const [login] = await Promise.all([
+      page.waitForResponse((r) => r.url() === store + "/api/v1/auth/login"),
+      page.getByRole("button", { name: "Sign in", exact: true }).click(),
+    ]);
+    assert.equal(login.status(), 200, "Administrator login failed");
+    await page.waitForURL(
+      staff + (staff === store ? "/staff/admin" : "/admin"),
+      {
+        waitUntil: "commit",
+      },
+    );
     const dashboard = page.getByRole("heading", {
       name: "Dashboard",
       exact: true,
     });
     await dashboard.waitFor();
     await checkPortal("Staff portal");
-    assert.equal(await page.getByRole("link", { name: "View storefront" }).getAttribute("href"), store);
+    await connected;
+    assert.equal(
+      await page
+        .getByRole("link", { name: "View storefront" })
+        .getAttribute("href"),
+      store,
+    );
     const cookie = async () => {
       const c = (
         await context.cookies(api + "/api/v1/auth/staff/refresh")
@@ -77,6 +107,7 @@ export async function verifyCookies({
           c.domain === new URL(api).hostname &&
           c.path === "/api/v1/auth",
       );
+      if (store === staff) assert.equal(c.sameSite, "Lax");
       return c.value;
     };
     const before = await cookie();
@@ -107,7 +138,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const env = process.env;
   await verifyCookies({
     store: env.CLIENT_URL,
-    staff: env.STAFF_CLIENT_ORIGINS,
+    staff: env.STAFF_CLIENT_ORIGINS || env.CLIENT_URL,
+    socketOrigin: env.VITE_SOCKET_URL,
     api: env.CLIENT_URL,
     email: env.VERIFY_EMAIL,
     password: env.VERIFY_PASSWORD,

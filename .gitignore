@@ -6,6 +6,7 @@ dist/
 *.pem
 *.key
 .local/
+.vercel/
 test-results/
 playwright-report/
 *.log

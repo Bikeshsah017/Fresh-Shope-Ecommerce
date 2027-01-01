@@ -14,6 +14,7 @@ uri.pathname = "/" + name;
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
 Object.assign(process.env, {
   NODE_ENV: "production",
+  SINGLE_ORIGIN: "false",
   MONGODB_URI: uri.href,
   CLIENT_URL: "https://shop.fresh.test",
   STAFF_CLIENT_ORIGINS: "https://staff.fresh.test",
@@ -45,6 +46,9 @@ test("production accepts a named Atlas database and rejects invalid deployment s
     },
   });
   for (const invalid of [
+    { SINGLE_ORIGIN: "true" },
+    { SINGLE_ORIGIN: "true", STAFF_CLIENT_ORIGINS: "", CLIENT_URL: "" },
+    { SINGLE_ORIGIN: "true", STAFF_CLIENT_ORIGINS: "", CORS_ALLOWED_ORIGINS: "https://other.test" },
     { PORT: "65536" },
     { MONGODB_URI: "mongodb+srv://cluster.example.net/?retryWrites=true" },
     { MONGODB_URI: "mongodb+srv://cluster.example.net" },
@@ -59,6 +63,19 @@ test("production accepts a named Atlas database and rejects invalid deployment s
         stdio: "pipe",
       }),
     );
+});
+
+test("Render accepts only the configured Vercel origin for both portals", () => {
+  const env = {
+    ...process.env,
+    SINGLE_ORIGIN: "true",
+    CLIENT_URL: "https://demo.vercel.app",
+    STAFF_CLIENT_ORIGINS: "",
+  };
+  const result = execFileSync(process.execPath, ["--input-type=module", "-e",
+    'import {cfg, origins} from "./dist/config.js"; console.log(JSON.stringify([cfg.CLIENT_URL, origins]))',
+  ], { env, encoding: "utf8" });
+  assert.deepEqual(JSON.parse(result), [env.CLIENT_URL, [env.CLIENT_URL]]);
 });
 
 test("production payments require explicit live opt-in and matching credentials", async () => {

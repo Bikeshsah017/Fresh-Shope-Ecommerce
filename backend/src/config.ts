@@ -11,6 +11,7 @@ export const cfg = z
       .default("mongodb://127.0.0.1:27018/fresh_shope?replicaSet=rs0"),
     JWT_ACCESS_SECRET: z.string().min(32),
     CLIENT_URL: z.string().url().default("http://localhost:5173"),
+    SINGLE_ORIGIN: z.enum(["true", "false"]).default("false"),
     CORS_ALLOWED_ORIGINS: z.string().optional(),
     TAX_BPS: z.coerce.number().int().min(0).max(10000).default(0),
   })
@@ -20,6 +21,7 @@ export const origins = (cfg.CORS_ALLOWED_ORIGINS || cfg.CLIENT_URL)
   .map((x) => x.trim())
   .filter(Boolean);
 export const prod = cfg.NODE_ENV === "production";
+export const singleOrigin = cfg.SINGLE_ORIGIN === "true";
 
 export const staffOrigins = (
   process.env.STAFF_CLIENT_ORIGINS ||
@@ -47,8 +49,14 @@ if (prod) {
           " must be an HTTPS base URL without credentials, query or fragment.",
       );
   }
-  if (!process.env.MONGODB_URI || !staffOrigins.length)
-    throw Error("Production requires MONGODB_URI and STAFF_CLIENT_ORIGINS.");
+  if (!process.env.MONGODB_URI) throw Error("Production requires MONGODB_URI.");
+  if (!singleOrigin && !staffOrigins.length)
+    throw Error("Set STAFF_CLIENT_ORIGINS or enable SINGLE_ORIGIN.");
+  if (
+    singleOrigin &&
+    (staffOrigins.length || origins.some((o) => o !== cfg.CLIENT_URL))
+  )
+    throw Error("Single-origin hosting requires only the storefront URL.");
   if (!/^mongodb(?:\+srv)?:\/\/[^/?#]+\/[^/?#\s]+(?:\?[^#]*)?$/.test(cfg.MONGODB_URI))
     throw Error("MONGODB_URI must include an explicit database name.");
   if (staffOrigins.includes(cfg.CLIENT_URL))
