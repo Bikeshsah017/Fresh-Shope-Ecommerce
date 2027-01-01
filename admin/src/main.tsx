@@ -33,11 +33,6 @@ import { Dashboard } from "./staff";
 const cache = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 10000 } },
 });
-const storeUrl =
-  import.meta.env.VITE_STOREFRONT_URL ||
-  (import.meta.env.DEV
-    ? location.protocol + "//" + location.hostname + ":5173"
-    : "");
 const roleNames: Record<string, string> = {
   admin: "Administrator",
   dispatch: "Delivery manager",
@@ -102,6 +97,10 @@ function Profile() {
 }
 function Portal() {
   const { user, ready, message } = useShop();
+  const [storeUrl, setStoreUrl] = useState("");
+  useEffect(() => {
+    storefrontOrigin().then(setStoreUrl).catch(() => setStoreUrl(""));
+  }, []);
   const loc=useLocation();
   const [dark, setDark] = useState(
     localStorage.getItem("staff-theme") === "dark",

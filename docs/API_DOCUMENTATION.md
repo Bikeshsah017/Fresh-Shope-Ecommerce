@@ -6,9 +6,9 @@ Open `/api/docs` or retrieve `/api/v1/openapi.json` for the route inventory. Swa
 
 | Method and path | Purpose and access |
 | --- | --- |
-| POST /auth/register, /auth/login | Register with name, email and password, or sign in with email and password |
+| POST /auth/register, /auth/login | Both accept only email and password. Registration requires 10 to 128 password characters, creates a customer named Shopper and signs them in immediately. Neither endpoint sends email or requires a code. |
+| GET /auth/portals | Returns the storefront origin for staff sign-in. |
 | POST /auth/refresh, /auth/logout | Rotate or revoke the refresh-cookie session |
-| POST /auth/forgot, /auth/reset, /auth/verify | Issue or consume a one-use recovery/verification link |
 | GET /products | Filter q, category, featured, organic, offers, min, max, sort, page and limit. Use `offers=true` for discounted products. |
 | POST /products/saved | Look up up to 500 public product IDs in `ids`. Includes exact saved packs and applies filters before pagination. |
 | GET /staff | Administrator only. Search by partial name or exact email with `q`, then use `page` and `meta.hasMore`. Results mask emails. |
@@ -25,7 +25,7 @@ Open `/api/docs` or retrieve `/api/v1/openapi.json` for the route inventory. Swa
 | POST /quote, /orders | Price the owned basket or place an idempotent order. Checkout sends `expected.lines` and `expected.total` in minor units with the order. A mismatch returns 409 and rolls back the reservation. |
 | GET /orders, /orders/:id | Role/ownership-filtered order access |
 | POST /orders/:id/status | Validate and apply an authorized transition |
-| POST /orders/:id/payment, /orders/:id/verify-payment | Create Razorpay test order and verify capture |
+| POST /orders/:id/payment, /orders/:id/verify-payment | Create a Razorpay order in the configured mode and verify capture |
 | POST /payments/webhook | Raw signed payment event, exempt from browser CSRF header |
 | GET /orders/:id/invoice, /payments | Owned invoice download and payment history |
 | POST /orders/:id/assignment | Assigned courier accepts or declines with an `accept` boolean. Pickup requires acceptance. |
@@ -93,7 +93,7 @@ Persist the basket with `PUT /basket` and a body like `{"lines":[{"product":"<sk
 
 For a new address, send an object such as `{"label":"Home","line":"12 Example Street","postcode":"3060801"}` in the address field. The server saves it with the successful order. The store's postcode list is available from `GET /stores`.
 
-Retain the same key on a retry. Supported payment methods are COD, RAZORPAY with configured test keys, and SIMULATED outside production. Read the resulting order for the authoritative amount and timeline. Access failures return 401 or 403, hidden resources can return 404, and stock or state conflicts typically return 409.
+Retain the same key on a retry. Supported payment methods are COD, RAZORPAY with matching mode and credentials, and SIMULATED outside production. The API records the Razorpay environment in `gatewayMode`. Read the resulting order for the authoritative amount and timeline. Access failures return 401 or 403, hidden resources can return 404, and stock or state conflicts typically return 409.
 
 ## Socket.IO
 

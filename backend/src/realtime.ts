@@ -107,7 +107,7 @@ export function sockets(server: Http) {
       const m = await Message.findOneAndUpdate(
         { room: v.room, sender: u._id, clientId: v.clientId },
         { $setOnInsert: { ...v, name: u.name, readBy: [uid] } },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: "after" },
       );
       for (const p of list) io.to("user:" + p).emit("message:new", m);
       for (const peer of list.filter((p) => p !== uid))
@@ -199,7 +199,7 @@ export function sockets(server: Http) {
               simulated: v.simulated,
             },
           },
-          { upsert: true, new: true, session },
+          { upsert: true, returnDocument: "after", session },
         );
         await LocationHistory.create(
           [

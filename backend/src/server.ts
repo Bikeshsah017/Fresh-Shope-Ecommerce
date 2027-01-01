@@ -7,6 +7,8 @@ import { manage } from "./management.js";
 import swagger from "swagger-ui-express";
 import { specification } from "./openapi.js";
 import path from "node:path";
+import { access } from "node:fs/promises";
+import { isIP } from "node:net";
 import { services, background } from "./services.js";
 import express from "express";
 import { createServer } from "node:http";
@@ -15,7 +17,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import mongoose from "mongoose";
 import { ZodError } from "zod";
-import { cfg, origins } from "./config.js";
+import { cfg, origins, prod, staffOrigins } from "./config.js";
 import { accounts } from "./auth.js";
 import { catalog } from "./catalog.js";
 import { sales, expireOrders, webhook } from "./orders.js";
@@ -27,6 +29,16 @@ await migrateMarket();
 await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
 const app = express();
 app.disable("x-powered-by");
+if (prod && process.env.RAILWAY_SERVICE_ID) {
+  // Railway's edge supplies X-Real-IP. Ignore any client-supplied forwarding chain.
+  app.set("trust proxy", 1);
+  app.use((req, _res, next) => {
+    const ip = req.get("X-Real-IP");
+    if (ip && isIP(ip)) req.headers["x-forwarded-for"] = ip;
+    else delete req.headers["x-forwarded-for"];
+    next();
+  });
+}
 app.use("/api", (_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
@@ -36,9 +48,21 @@ const tileOrigin = new URL(
 ).origin;
 app.use(
   helmet({
+    crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
     referrerPolicy: { policy: "strict-origin-when-cross-origin" },
     contentSecurityPolicy: {
-      directives: { imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com", tileOrigin] },
+      directives: {
+        imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com", tileOrigin],
+        connectSrc: [
+          "'self'", cfg.CLIENT_URL, ...origins.map((o) => o.replace(/^http/, "ws")),
+          "https://*.razorpay.com",
+          "https://*.googleapis.com",
+        ],
+        scriptSrc: ["'self'", "https://checkout.razorpay.com"],
+        frameSrc: ["'self'", "https://*.razorpay.com"],
+        mediaSrc: ["'self'", "blob:"],
+        upgradeInsecureRequests: prod ? [] : null,
+      },
     },
   }),
   cors({ origin: origins, credentials: true }),
@@ -83,11 +107,34 @@ app.use(
   attachments,
   fulfillment,
 );
+// Select the UI by public host, including the port for local Compose.
+// API routes and health checks above must never fall through to an SPA.
+async function portal(directory: string) {
+  const index = path.resolve(directory, "index.html");
+  await access(index);
+  const router = express.Router();
+  router.use(express.static(directory));
+  router.get(/.*/, (req, res, next) => {
+    if (req.path.startsWith("/assets/")) return next();
+    res.sendFile(index);
+  });
+  return router;
+}
 if (process.env.WEB_DIST) {
-  app.use(express.static(process.env.WEB_DIST));
-  app.get(/^(?![/]api(?:[/]|$)).*/, (_req, res) =>
-    res.sendFile(path.resolve(process.env.WEB_DIST!, "index.html")),
-  );
+  const shop = await portal(process.env.WEB_DIST);
+  const staff = process.env.STAFF_DIST && await portal(process.env.STAFF_DIST);
+  const staffHosts = new Set(staffOrigins.map((origin) => new URL(origin).host));
+  const shopHost = new URL(cfg.CLIENT_URL).host;
+  app.use((req, res, next) => {
+    if (/^\/api(?:\/|$)/i.test(req.path)) return next();
+    const host = req.get("host")?.toLowerCase() || "";
+    if (staff && staffHosts.has(host)) return staff(req, res, next);
+    if (prod && host !== shopHost) return next();
+    if (staff && /^\/(admin|dashboard)\/?$/.test(req.path)) {
+      return res.redirect(staffOrigins[0] + req.originalUrl);
+    }
+    shop(req, res, next);
+  });
 }
 app.use((_req, res) =>
   res.status(404).json({ error: "Endpoint unavailable." }),
@@ -130,7 +177,7 @@ const timer = setInterval(
     expireOrders().catch(() => console.error("Reservation cleanup deferred")),
   60000,
 );
-server.listen(cfg.PORT, () =>
+server.listen(cfg.PORT, "0.0.0.0", () =>
   console.log(JSON.stringify({ service: "fresh-shope", port: cfg.PORT })),
 );
 async function stop() {

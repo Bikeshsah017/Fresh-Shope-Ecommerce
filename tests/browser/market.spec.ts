@@ -23,6 +23,8 @@ test("catalog photos load for every pack and sign-in can reveal and hide the pas
   expect(result).toEqual({ packs: 96, photos: 64 });
   await page.goto("/login");
   await expect(page.locator("main img[alt='Fresh Shops']")).toBeVisible();
+  await expect(page.locator(".auth-fields input")).toHaveCount(2);
+  await expect(page.getByLabel("Email address")).toBeVisible();
   const input = page.getByLabel("Password", { exact: true });
   await input.fill("sample-entry");
   await expect(input).toHaveAttribute("type", "password");
@@ -124,7 +126,9 @@ test("one login routes each role and public sign-up stays in the shop", async ({
   await expect(page).toHaveURL(/4063[/]login/);
   await page.getByRole("link", { name: "Create account" }).click();
   await expect(page).toHaveURL(/4063[/]login[?]mode=signup/);
-  await expect(page.getByLabel("Full name")).toBeVisible();
+  await expect(page.locator(".auth-fields input")).toHaveCount(2);
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await expect(page.getByRole("combobox")).toHaveCount(0);
   for (const [role, title] of [
     ["admin", "Dashboard"],
@@ -602,7 +606,6 @@ test("admin can find a specific new account and change its role once", async ({
   try {
     const p = await shopper.newPage();
     await p.goto("/login?mode=signup");
-    await p.getByLabel("Full name").fill("Test Teammate");
     await p.getByLabel("Email address").fill(email);
     await p.getByLabel("Password", { exact: true }).fill(password);
     await p.getByRole("button", { name: "Create your account" }).click();
@@ -640,7 +643,6 @@ test("checkout uses current addresses and waits for pending basket writes", asyn
   page,
 }) => {
   await page.goto("/login?mode=signup");
-  await page.getByLabel("Full name").fill("Checkout shopper");
   await page.getByLabel("Email address").fill(randomUUID() + "@fresh.example");
   await page.getByLabel("Password", { exact: true }).fill(randomUUID());
   await page.getByRole("button", { name: "Create your account" }).click();

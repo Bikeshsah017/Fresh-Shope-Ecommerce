@@ -25,6 +25,8 @@ Object.assign(process.env, {
   WEB_DIST: path.join(root, "frontend/dist"),
   REDIS_URL: "",
   SMTP_HOST: "",
+  RESEND_API_KEY: "",
+  RAZORPAY_MODE: "off",
 });
 await fs.writeFile(
   ".local/browser-fixture.json",

@@ -1,11 +1,9 @@
-import { OAuth2Client } from "google-auth-library";
 import { Router, type RequestHandler } from "express";
 import { randomBytes, createHash } from "node:crypto";
 import argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
-import nodemailer from "nodemailer";
 import { User, Token } from "./models.js";
 import { cfg, origins, prod, staffOrigins } from "./config.js";
 export function fail(status: number, message: string): never {
@@ -128,38 +126,6 @@ async function issue(
     },
   });
 }
-async function mailToken(u: any, kind: string) {
-  const raw = randomBytes(32).toString("hex");
-  await Token.create({
-    user: u._id,
-    kind,
-    digest: hash(raw),
-    expires: new Date(Date.now() + 1800000),
-  });
-  const url = cfg.CLIENT_URL + "/" + kind + "#" + raw;
-  if (process.env.SMTP_HOST) {
-    await nodemailer
-      .createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        auth: process.env.SMTP_USER
-          ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-          : undefined,
-      })
-      .sendMail({
-        from: process.env.SMTP_FROM || "Fresh Shope <shop@localhost>",
-        to: u.email,
-        subject: "Fresh Shope account " + kind,
-        text: url,
-      });
-  } else if (!prod) {
-    const fs = await import("node:fs/promises");
-    await fs.mkdir(".local/mail", { recursive: true });
-    await fs.writeFile(".local/mail/" + u._id + "-" + kind + ".txt", url, {
-      mode: 0o600,
-    });
-  } else fail(503, "Account email is unavailable.");
-}
 const email = z.string().trim().email().max(254).toLowerCase();
 const password = z.string().min(10).max(128);
 export const accounts = Router();
@@ -188,7 +154,11 @@ accounts.get("/portals", (req, res) => {
     cfg.CLIENT_URL,
     ...origins.filter((o) => !staffOrigins.includes(o)),
   ];
-  res.json({ data: { storefront: matchingOrigin(storeOrigins, source) } });
+  res.json({
+    data: {
+      storefront: matchingOrigin(storeOrigins, source),
+    },
+  });
 });
 accounts.use((req, res, next) => {
   res.locals.staffPortal = req.path.startsWith("/staff/");
@@ -199,47 +169,20 @@ accounts.use((req, res, next) => {
     !res.locals.staffPortal && req.get("X-Fresh-App") === "storefront";
   res.locals.mainSignIn =
     res.locals.storefront &&
-    ["/login", "/google", "/register"].includes(req.path);
+    ["/login", "/register"].includes(req.path);
   res.locals.staffOrigin = matchingOrigin(staffOrigins, origin);
   res.locals.sessionCookie = res.locals.staffPortal
     ? "fresh_staff_session"
     : "fresh_session";
   next();
 });
-accounts.post("/google", async (req, res) => {
-  const audience = process.env.GOOGLE_CLIENT_ID;
-  if (!audience) fail(503, "Google sign-in unavailable.");
-  const token = z.string().max(10000).parse(req.body.credential);
-  const ticket = await new OAuth2Client(audience)
-    .verifyIdToken({ idToken: token, audience })
-    .catch(() => fail(401, "Google sign-in failed."));
-  const v = ticket.getPayload();
-  if (!v?.email_verified || !v.email || !v.sub)
-    fail(401, "Verified email required.");
-  let u = await User.findOne({ googleSub: v.sub });
-  if (!u) {
-    if (await User.exists({ email: v.email.toLowerCase() }))
-      fail(409, "Use the original sign-in method.");
-    u = await User.create({
-      email: v.email.toLowerCase(),
-      name: v.name || "Shopper",
-      hash: await argon2.hash(randomBytes(40).toString("hex")),
-      googleSub: v.sub,
-      verified: true,
-    });
-  }
-  await issue(u, res);
-});
 accounts.post("/register", async (req, res) => {
-  const v = z
-    .object({ name: z.string().trim().min(2).max(80), email, password })
-    .parse(req.body);
+  const v = z.object({ email, password }).parse(req.body);
   const u = await User.create({
-    name: v.name,
+    name: "Shopper",
     email: v.email,
     hash: await argon2.hash(v.password, { type: argon2.argon2id }),
   });
-  await mailToken(u, "verify");
   res.status(201);
   await issue(u, res);
 });
@@ -266,32 +209,3 @@ accounts.post(["/logout", "/staff/logout"], async (req, res) => {
   });
   res.clearCookie(res.locals.sessionCookie, cookie).sendStatus(204);
 });
-accounts.post("/forgot", async (req, res) => {
-  const u = await User.findOne({ email: email.parse(req.body.email) });
-  if (u) await mailToken(u, "reset");
-  res.json({ data: "If the account exists, a recovery link is on its way." });
-});
-for (const kind of ["reset", "verify"])
-  accounts.post("/" + kind, async (req, res) => {
-    const raw = z.string().length(64).parse(req.body.token);
-    const newHash =
-      kind === "reset"
-        ? await argon2.hash(password.parse(req.body.password))
-        : undefined;
-    const t = await Token.findOneAndDelete({
-      digest: hash(raw),
-      kind,
-      expires: { $gt: new Date() },
-    });
-    if (!t) fail(400, "This link is invalid or expired.");
-    await User.updateOne(
-      { _id: t.user },
-      newHash ? { hash: newHash } : { verified: true },
-    );
-    if (newHash)
-      await Token.deleteMany({
-        user: t.user,
-        kind: { $in: ["session", "reset"] },
-      });
-    res.json({ data: "Account updated." });
-  });

@@ -131,7 +131,7 @@ manage.post("/orders/:id/reorder", async (req, res) => {
     const b = await Basket.findOneAndUpdate(
       { user: o.user },
       { $setOnInsert: { user: o.user } },
-      { new: true, upsert: true, session },
+      { returnDocument: "after", upsert: true, session },
     );
     const map = new Map<string, number>(
       b.lines.map((l: any) => [String(l.product), l.qty]),
@@ -271,7 +271,7 @@ manage.put("/stores/:code", allow("admin"), async (req, res) => {
     data: await Store.findOneAndUpdate(
       { code: z.literal("market").parse(req.params.code) },
       v,
-      { new: true },
+      { returnDocument: "after" },
     ),
   });
 });

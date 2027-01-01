@@ -1,7 +1,6 @@
 import flow from "../../shared/orderFlow.json";
 import { Replacements } from "./Fulfillment";
 import { Push } from "./Push";
-import { GoogleLogin } from "./GoogleLogin";
 import { Button } from "./components/ui/button";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -87,73 +86,44 @@ export function Field({
 }
 export function AuthPage() {
   const loc = useLocation();
-  const mode =
-      loc.pathname === "/login" &&
-      new URLSearchParams(loc.search).get("mode") === "signup"
-        ? "register"
-        : loc.pathname.slice(1),
-    { login, notify } = useShop(),
-    nav = useNavigate();
-  const titles: Record<string, string> = {
-    login: "Welcome back",
-    register: "Create your account",
-    forgot: "Recover your account",
-    reset: "Choose a new password",
-    verify: "Verify your email",
-  };
+  const signup = new URLSearchParams(loc.search).get("mode") === "signup";
+  const { login } = useShop();
+  const nav = useNavigate();
+  const action = signup ? "register" : "login";
   return (
     <section className="auth-layout">
       <div className="auth-photo" aria-hidden="true" />
       <div className="auth-fields">
-      <img
-        className="fresh-shops-logo"
-        src="/images/fresh-shops-logo.jpg"
-        alt="Fresh Shops"
-      />
-      <h1>{titles[mode]}</h1>
-      {mode === "login" && <p>Sign in to shop or open your staff workspace.</p>}
-      {mode === "register" && <p>Save your addresses, track orders and reorder favorites.</p>}
-      {mode === "forgot" && <p>Enter your email to request a password reset link.</p>}
-      <Form
-        key={mode}
-        label={mode === "login" ? "Sign in" : titles[mode]}
-        submit={async (v) => {
-          const r = await api.post("/auth/" + mode, {
-            ...v,
-            token: location.hash.slice(1),
-          });
-          if (["login", "register"].includes(mode)) {
-            if (enterWorkspace(r.data.data)) return;
-            await login(r.data.data);
+        <img
+          className="fresh-shops-logo"
+          src="/images/fresh-shops-logo.jpg"
+          alt="Fresh Shops"
+        />
+        <h1>{signup ? "Create your account" : "Welcome back"}</h1>
+        <p>
+          {signup
+            ? "Save your addresses, track orders and reorder favorites."
+            : "Sign in to shop or open your staff workspace."}
+        </p>
+        <Form
+          key={action}
+          label={signup ? "Create your account" : "Sign in"}
+          submit={async ({ email, password }) => {
+            const response = await api.post("/auth/" + action, { email, password });
+            const session = response.data.data;
+            if (enterWorkspace(session)) return;
+            await login(session);
             nav(loc.state?.from || "/");
-          } else {
-            notify(r.data.data);
-            nav("/login");
-          }
-        }}
-      >
-        {mode === "register" && <Field name="name" label="Full name" />}
-        {["register", "login", "forgot"].includes(mode) && (
+          }}
+        >
           <Field name="email" label="Email address" type="email" />
-        )}
-        {["register", "login", "reset"].includes(mode) && (
-          <PasswordField signingIn={mode === "login"} />
-        )}
-      </Form>
-      {mode === "login" && <GoogleLogin />}
-      <div className="links">
-        {mode !== "register" && (
-          <Link state={loc.state} to="/login?mode=signup">
-            Create account
+          <PasswordField signingIn={!signup} />
+        </Form>
+        <div className="links">
+          <Link state={loc.state} to={signup ? "/login" : "/login?mode=signup"}>
+            {signup ? "Sign in" : "Create account"}
           </Link>
-        )}
-        {mode !== "login" && (
-          <Link state={loc.state} to="/login">
-            Sign in
-          </Link>
-        )}
-        {mode === "login" && <Link to="/forgot">Forgot password?</Link>}
-      </div>
+        </div>
       </div>
     </section>
   );
@@ -666,7 +636,7 @@ export function Checkout() {
                   </option>
                 )}
                 {status.data?.payments?.includes("Razorpay") && (
-                  <option value="RAZORPAY">Razorpay test checkout</option>
+                  <option value="RAZORPAY">{status.data.payments === "Razorpay live" ? "Pay online with Razorpay" : "Razorpay test checkout"}</option>
                 )}
               </select>
             </label>
@@ -787,7 +757,7 @@ export function OrderPage({
       const options = (await api.post("/orders/" + id + "/payment")).data.data;
       new (window as any).Razorpay({
         ...options,
-        name: "Fresh Shope · Test payment",
+        name: options.key.startsWith("rzp_live_") ? "Fresh Shope" : "Fresh Shope · Test payment",
         handler: async (v: any) => {
           try {
             await api.post("/orders/" + id + "/verify-payment", v);
@@ -857,7 +827,7 @@ export function OrderPage({
           </p>
           {user?.role === "customer" && o.status === "PENDING_PAYMENT" && (
             <button className="primary" onClick={() => void pay()}>
-              Open test payment
+              {o.gatewayMode === "live" ? "Pay online" : "Open test payment"}
             </button>
           )}
           {(user?.role === "customer" || user?.role === "admin") && (

@@ -311,9 +311,7 @@ function Frame() {
             path="/register"
             element={<Navigate replace to="/login?mode=signup" />}
           />
-          {["login", "forgot", "reset", "verify"].map((p) => (
-            <Route key={p} path={"/" + p} element={<AuthPage />} />
-          ))}
+          <Route path="/login" element={<AuthPage />} />
           {Object.entries({
             activity: <Activity />,
             checkout: <Checkout />,

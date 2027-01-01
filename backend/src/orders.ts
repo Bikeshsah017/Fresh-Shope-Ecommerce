@@ -129,16 +129,26 @@ export async function expireOrders() {
     });
 }
 const keyId = () => process.env.RAZORPAY_KEY_ID || "";
-export const gatewayReady = () =>
-  keyId().startsWith("rzp_test_") &&
-  !!process.env.RAZORPAY_KEY_SECRET &&
-  !!process.env.RAZORPAY_WEBHOOK_SECRET;
+export function gatewayMode() {
+  const mode = process.env.RAZORPAY_MODE || (prod ? "off" : "test");
+  if (!process.env.RAZORPAY_KEY_SECRET || !process.env.RAZORPAY_WEBHOOK_SECRET)
+    return null;
+  if (mode === "test" && /^rzp_test_[a-zA-Z0-9]+$/.test(keyId())) return "test";
+  if (prod && mode === "live" && /^rzp_live_[a-zA-Z0-9]+$/.test(keyId())) return "live";
+  return null;
+}
+export const gatewayReady = () => !!gatewayMode();
+export function checkGatewayMode(order: {gatewayMode?:string}) {
+  // Orders created before mode tracking were sandbox-only.
+  if ((order.gatewayMode || "test") !== gatewayMode())
+    fail(409, "Order belongs to a different payment environment.");
+}
 export async function gateway(
   path: string,
   body?: object,
   extra: Record<string, string> = {},
 ) {
-  if (!gatewayReady()) fail(503, "Test payment gateway is unavailable.");
+  if (!gatewayReady()) fail(503, "Payment gateway is unavailable.");
   const r = await fetch("https://api.razorpay.com/v1/" + path, {
     method: body ? "POST" : "GET",
     headers: {
@@ -157,9 +167,11 @@ export async function gateway(
   return r.json() as Promise<any>;
 }
 export async function captured(pay: any, event: string) {
+  if (!/^pay_[a-zA-Z0-9]+$/.test(pay?.id) || !/^order_[a-zA-Z0-9]+$/.test(pay?.order_id))
+    fail(422, "Invalid payment reference.");
   await mongoose.connection.transaction(async (session) => {
     if (await Webhook.exists({ event }).session(session)) return;
-    const o = await Order.findOne({ gatewayId: pay.order_id }).session(session);
+    const o = await Order.findOne({ method: "RAZORPAY", gatewayId: pay.order_id }).session(session);
     if (
       !o ||
       o.total !== pay.amount ||
@@ -167,6 +179,7 @@ export async function captured(pay: any, event: string) {
       pay.status !== "captured"
     )
       fail(409, "Payment could not be matched.");
+    checkGatewayMode(o);
     if (!o.paid) {
       if (
         o.status === "PENDING_PAYMENT" &&
@@ -190,6 +203,7 @@ export async function captured(pay: any, event: string) {
   });
 }
 export async function webhook(req: any, res: any) {
+  if (!gatewayReady()) fail(503, "Payment gateway is unavailable.");
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (
     !secret ||
@@ -200,11 +214,10 @@ export async function webhook(req: any, res: any) {
   )
     fail(400, "Invalid signature.");
   const e = JSON.parse(req.body.toString());
-  if (e.event === "payment.captured")
-    await captured(
-      e.payload.payment.entity,
-      "capture-" + e.payload.payment.entity.id,
-    );
+  if (e.event === "payment.captured") {
+    const payment = e.payload?.payment?.entity;
+    await captured(payment, "capture-" + payment?.id);
+  }
   if (e.event === "payment.failed") {
     const p = e.payload?.payment?.entity;
     if (
@@ -221,6 +234,7 @@ export async function webhook(req: any, res: any) {
     });
     if (!o || p.amount !== o.total || p.currency !== (o.currency || "INR"))
       fail(409, "Payment could not be matched.");
+    checkGatewayMode(o);
     const admins = await User.find({
       role: "admin",
       restricted: { $ne: true },
@@ -369,6 +383,7 @@ sales.post("/orders", allow("customer"), async (req, res) => {
             ...v,
             contact: { email: res.locals.user.email, phone: v.phone },
             currency: "NPR",
+            gatewayMode: v.method === "RAZORPAY" ? gatewayMode() : undefined,
             user,
             items,
             address: {
@@ -442,7 +457,7 @@ sales.get("/orders/:id", async (req, res) => {
       _id: { $in: [o.user, o.partner].filter(Boolean) },
     })
       .select("name")
-      .lean();
+      .lean<{ _id: mongoose.Types.ObjectId; name: string }[]>();
     const names = new Map(
       people.map((person) => [String(person._id), person.name]),
     );
@@ -525,7 +540,7 @@ sales.post("/orders/:id/retry-delivery", allow("admin"), async (req, res) => {
           capacity: { $gt: 0 },
         },
         { $inc: { capacity: -1 } },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!slot) fail(409, "Choose an available slot for this store.");
       const substitutes = await Replacement.find({
@@ -697,24 +712,29 @@ sales.post("/availability", allow("delivery", "support"), async (req, res) => {
 });
 sales.post("/orders/:id/payment", async (req, res) => {
   const o = await Order.findOne({
+    method: "RAZORPAY",
     _id: id.parse(req.params.id),
     user: res.locals.user._id,
     status: "PENDING_PAYMENT",
     reserveUntil: { $gt: new Date() },
   });
   if (!o) fail(409, "Payment reservation unavailable.");
+  checkGatewayMode(o);
   if (!o.gatewayId) {
     const g = await gateway("orders", {
       amount: o.total,
       currency: o.currency || "INR",
       receipt: String(o._id),
     });
+    if (!/^order_[a-zA-Z0-9]+$/.test(g.id) || g.amount !== o.total || g.currency !== (o.currency || "INR"))
+      fail(502, "Invalid payment order.");
     await Order.updateOne(
       { _id: o._id, gatewayId: null, status: "PENDING_PAYMENT" },
       { gatewayId: g.id },
     );
   }
-  const current = await Order.findById(o._id);
+  const current = await Order.findOne({ _id: o._id, status: "PENDING_PAYMENT", reserveUntil: { $gt: new Date() } });
+  if (!current?.gatewayId) fail(409, "Payment reservation unavailable.");
   res.json({
     data: {
       key: keyId(),
@@ -748,8 +768,9 @@ sales.post("/orders/:id/verify-payment", async (req, res) => {
     )
   )
     fail(400, "Payment verification failed.");
+  checkGatewayMode(o);
   const p = await gateway("payments/" + v.razorpay_payment_id);
-  if (p.order_id !== o.gatewayId) fail(409, "Payment mismatch.");
+  if (p.id !== v.razorpay_payment_id || p.order_id !== o.gatewayId) fail(409, "Payment mismatch.");
   await captured(p, "capture-" + p.id);
   res.sendStatus(204);
 });

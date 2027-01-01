@@ -37,7 +37,7 @@ export async function ensureMarketSlots(now = new Date()) {
     },
   })
     .select("start label")
-    .lean();
+    .lean<{ start: Date; label?: string }[]>();
   const starts = new Set(existing.map((slot) => +slot.start));
   // Older installations stored 9 AM slots fifteen minutes later.
   for (const slot of existing) {

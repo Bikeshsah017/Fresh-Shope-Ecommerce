@@ -38,7 +38,7 @@ attachments.post(
     if (!t || !["image/webp", "image/png", "image/jpeg"].includes(t.mime))
       fail(422, "Use a JPEG, PNG or WebP image.");
     const a = await Attachment.create({
-      room: req.params.room,
+      room: String(req.params.room),
       owner: res.locals.user._id,
       bytes: req.file.buffer,
       mime: t.mime,

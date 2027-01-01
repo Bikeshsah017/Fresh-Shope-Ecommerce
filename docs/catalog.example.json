@@ -1,0 +1,9 @@
+[
+  {
+    "name":"Gala Apples", "slug":"gala-apples", "sku":"FS-0001",
+    "description":"One kilogram of Gala apples.", "category":"Fresh Fruits",
+    "unit":"1 kg", "price":20000, "original":22000, "organic":false,
+    "featured":true, "image":"/images/apples.webp", "active":false,
+    "openingStock":{"store":"market","code":"opening","qty":5,"expires":"2030-01-01T00:00:00Z"}
+  }
+]

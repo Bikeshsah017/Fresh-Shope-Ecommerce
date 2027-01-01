@@ -14,5 +14,6 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
+      - run: node scripts/verify-docker.mjs
       - if: always()
         run: docker compose down

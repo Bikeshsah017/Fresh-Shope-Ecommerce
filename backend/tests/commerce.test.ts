@@ -26,7 +26,9 @@ const env = {
   PORT: String(port),
   REDIS_URL: "",
   SMTP_HOST: "",
+  RESEND_API_KEY: "",
   RAZORPAY_WEBHOOK_SECRET: secret,
+  RAZORPAY_MODE: "test",
   RAZORPAY_KEY_ID: "rzp_test_fixture",
   RAZORPAY_KEY_SECRET: secret,
 };
@@ -190,13 +192,14 @@ test("public catalog has 64 seeded items, search filters and RBAC are enforced",
 test("registration creates customers, rotates sessions, rejects reused refresh cookies", async () => {
   const r = await request("POST", "/auth/register", null, {
     email: "new@fresh.example",
-    name: "Shopper",
     password: secret,
     role: "admin",
   });
   assert.equal(r.status, 201);
   other = r.data;
   assert.equal(other.user.role, "customer");
+  assert.equal(other.user.verified, false);
+  assert.equal(other.user.name, "Shopper");
   const headers = { Cookie: r.cookie, Origin: "http://localhost:5173" };
   assert.equal(
     (await request("POST", "/auth/refresh", null, {}, headers)).status,

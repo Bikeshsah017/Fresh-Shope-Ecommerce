@@ -35,23 +35,29 @@ export async function migrateMarket() {
   await migrations.createIndex({ version: 1 }, { unique: true });
   await mongoose.connection.transaction(async (session) => {
     if (await migrations.findOne({ version }, { session })) return;
-    await migrations.insertOne({ version }, { session });
-    const convert = (field: string) => ({
-      $round: [{ $multiply: ["$" + field, 1.6] }, 0],
-    });
-    await Product.collection.updateMany(
-      {},
-      [{ $set: { price: convert("price"), original: convert("original") } }],
-      { session },
-    );
-    await Coupon.collection.updateMany(
-      {},
-      [{ $set: { minimum: convert("minimum") } }],
-      { session },
-    );
+    const currency = process.env.INITIAL_CATALOG_CURRENCY || "NPR";
+    if (!["INR", "NPR"].includes(currency))
+      throw Error("INITIAL_CATALOG_CURRENCY must be NPR or INR.");
+    await migrations.insertOne({ version, currency }, { session });
+    // A new installation and any import are NPR unless explicitly marked legacy.
+    if (currency === "INR") {
+      const convert = (field: string) => ({
+        $round: [{ $multiply: ["$" + field, 1.6] }, 0],
+      });
+      await Product.collection.updateMany(
+        {},
+        [{ $set: { price: convert("price"), original: convert("original") } }],
+        { session },
+      );
+      await Coupon.collection.updateMany(
+        {},
+        [{ $set: { minimum: convert("minimum") } }],
+        { session },
+      );
+    }
     await Store.updateOne(
       { code: "market" },
-      { $set: market },
+      { $setOnInsert: market },
       { session, upsert: true },
     );
   });

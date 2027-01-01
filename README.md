@@ -4,9 +4,13 @@
 
 Fresh Shope is a grocery marketplace with a React storefront, an Express API, persistent MongoDB inventory and dedicated customer, administrator, warehouse, delivery and support workflows. The local market uses NPR, Kathmandu Valley delivery postcodes and scheduled delivery slots. The default seed contains 64 grocery lines across eight departments and 32 additional pack-size SKUs. Every seeded product has its own locally bundled generated grocery photo. Alternate pack sizes share the corresponding product photo.
 
+## Deploy on Railway with MongoDB Atlas
+
+Connect the repository root to one Railway service. The root Dockerfile builds both React apps and the API. Point two HTTPS subdomains of the same domain at that service, one for customers and one for staff. Set the health check to `/ready`. No email service is required. The [deployment guide](docs/DEPLOYMENT.md) covers Atlas access, secrets, the initial administrator and staging checks.
+
 ## Run locally
 
-Use Node 24.12 or newer, npm, and MongoDB configured as a replica set. The development checks also ran on Windows with Node 22.13.1. A transitive Firebase dependency declares Node 24.12 as its minimum. Docker Compose can run MongoDB and Redis.
+Use Node 24.12 or newer, npm, and MongoDB configured as a replica set. Docker Compose can run MongoDB and Redis.
 
 ```sh
 cd fresh-shope
@@ -83,7 +87,7 @@ Field acceptance still requires real courier phones over HTTPS, a real dispatch 
 
 ## Accounts and seed
 
-Register a customer through the storefront. Registration, recovery and verification links use SMTP when configured. Development writes unsent account links to `backend/.local/mail/`. Seeded accounts have verified email addresses.
+Register a customer through the storefront with an email address and password. Signup signs the customer in immediately under the default display name Shopper. The address is an unverified login identifier. No verification or reset links are generated. Save your password securely. On new production installations the initial administrator can sign in as `admin@fresh.invalid` with the chosen bootstrap password. Development accounts use the credentials below.
 
 The development seed creates missing admin, warehouse, dispatch, support, delivery and customer accounts. It writes a random password per new account to **`backend/.local/accounts.txt`**. Use the generated email and password for the desired role on the main sign-in page. Account credentials are local files and must stay private. Re-running the seed preserves existing passwords, orders and stock adjustments. It adds missing catalog entries and upcoming slots. The development seed includes one clearly identified sample purchase and review. Test fixtures omit this purchase.
 
@@ -99,7 +103,7 @@ A sample checkout can use postcode **3060801** (Kathmandu ward 1) and coupon **F
 | Delivery | Set availability, accept or reject assignments, collect orders, share foreground GPS, contact the customer and confirm delivery using a time-limited code |
 | Support | Claim tickets, set priority through the API, add internal notes, chat, call and resolve cases |
 
-Product and stock changes reach the API before persistence. Ordering reserves eligible batches and slot capacity in a single transaction. Customer and operational dashboards read the same order records. Payment options include COD, an explicitly labeled development simulation and configurable Razorpay test checkout.
+Product and stock changes reach the API before persistence. Ordering reserves eligible batches and slot capacity in a single transaction. Customer and operational dashboards read the same order records. Production defaults to cash on delivery. See the [deployment runbook](docs/DEPLOYMENT.md) for initial setup, email, Razorpay modes and release checks.
 
 ## Architecture
 
@@ -128,9 +132,8 @@ tests/browser/       Playwright checkout, layout, chat, GPS and media tests
 scripts/             Environment setup, replica-set setup and isolated browser fixtures
 docs/                System design, API reference and deployment runbook
 .github/workflows/   CI checks
-docker-compose.yml   Local database, Redis, API and frontend
-render.yaml          Persistent API service
-vercel.json          Frontend build and SPA routes
+Dockerfile           Railway production image for both sites and the API
+docker-compose.yml   Local replica set, Redis and application
 TASKS.md             Acceptance status and remaining work
 ```
 

@@ -85,8 +85,8 @@ export function adminEvents() {
             },
           ],
         })
-          .select("slotEnd lastLocationUpdate")
-          .lean(),
+          .select("slotEnd")
+          .lean<{ _id: unknown; slotEnd?: Date }[]>(),
         Batch.countDocuments({
           qty: { $gt: 0 },
           expires: { $gt: now, $lte: new Date(+now + 3 * 86400000) },

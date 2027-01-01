@@ -10,7 +10,7 @@
 ## Implementation checklist
 
 - [x] Initialize npm workspaces, lockfile, TypeScript projects, environment setup and development replica set.
-- [x] Add customer registration, hashed credentials, rotating sessions, recovery, verification and optional Google ID-token login.
+- [x] Add email and password signup and sign-in with password hashing and rotating sessions.
 - [x] Seed eight departments, 64 base products, 32 additional pack-size SKUs, inventory batches, slots, store, coupon, banners and six role accounts.
 - [x] Build responsive storefront, search, pack selection, comparison, recent products, wishlist, cart, address management and checkout.
 - [x] Reserve FEFO inventory and delivery capacity transactionally. Deduplicate orders and retain immutable purchase snapshots.
@@ -70,9 +70,9 @@ On 27 December 2026, all 21 API and unit tests and 8 Chrome scenarios passed aga
 ## Staging verification still required
 
 - [ ] Verify configured Razorpay test checkout, refund reconciliation and public webhook delivery using a merchant test account.
-- [ ] Verify SMTP, Google, Cloudinary, Firebase, AI, OSRM and TURN against operator-selected services.
+- [ ] Verify optional SMTP, Cloudinary, Firebase, AI, OSRM and TURN against operator-selected services.
 - [ ] Exercise Redis jobs, multi-instance fan-out and reconnects under load.
-- [ ] Build and run the Docker images, deploy Vercel/Render staging, verify browser cookie policy, and restore a database backup.
+- [ ] Deploy Railway staging with MongoDB Atlas, verify browser cookies on the real domains and restore an Atlas backup.
 - [ ] Test real cameras, microphones, mobile location permissions and connectivity across different networks.
 
 ## Remaining product scope

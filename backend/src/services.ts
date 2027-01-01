@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { Redis } from "ioredis";
 import { Queue, Worker } from "bullmq";
-import nodemailer from "nodemailer";
+import { mailProvider, sendMail } from "./mail.js";
 import { createAdapter } from "@socket.io/redis-adapter";
 import type { Server } from "socket.io";
 import { preparePhoto, storePhoto, productUpload } from "./productPhotos.js";
@@ -10,7 +10,7 @@ import { v2 as cloudinary } from "cloudinary";
 import rateLimit from "express-rate-limit";
 import { auth, allow, fail } from "./auth.js";
 import { id } from "./catalog.js";
-import { active, totals, gateway } from "./orders.js";
+import { active, totals, gateway, checkGatewayMode } from "./orders.js";
 import {
   Order,
   Store,
@@ -26,7 +26,7 @@ import {
   Review,
   Refund,
 } from "./models.js";
-import { cfg, prod } from "./config.js";
+import { cfg } from "./config.js";
 import { membership } from "./operations.js";
 import mongoose from "mongoose";
 export const services = Router();
@@ -192,7 +192,11 @@ services.get("/refunds", async (_req, res) => {
     res.locals.user.role === "admin" ? {} : { user: res.locals.user._id },
   )
     .sort("-createdAt")
-    .lean();
+    .lean<{
+      order: mongoose.Types.ObjectId;
+      status: string;
+      mandatory?: boolean;
+    }[]>();
   const requested = refunds.filter(
     (r) => r.status === "REQUESTED" && !r.mandatory,
   );
@@ -223,6 +227,7 @@ services.patch("/refunds/:id", allow("admin"), async (req, res) => {
     if (!refund) fail(409, "Refund unavailable.");
     const order = await Order.findById(refund.order);
     if (order.method === "RAZORPAY") {
+      checkGatewayMode(order);
       const body = {
         amount: order.total,
         speed: "normal",
@@ -408,21 +413,8 @@ export async function background(io: Server) {
       if (!notice) return;
       const u = await User.findById(notice.user).select("+pushTokens");
       if (!u) return;
-      if (job.name === "email" && process.env.SMTP_HOST)
-        await nodemailer
-          .createTransport({
-            host: process.env.SMTP_HOST,
-            port: Number(process.env.SMTP_PORT || 587),
-            auth: process.env.SMTP_USER
-              ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-              : undefined,
-          })
-          .sendMail({
-            from: process.env.SMTP_FROM,
-            to: u.email,
-            subject: "Fresh Shope order update",
-            text: notice.text,
-          });
+      if (job.name === "email" && u.verified && mailProvider())
+        await sendMail(u.email, "Fresh Shope order update", notice.text);
       if (
         job.name === "push" &&
         process.env.FIREBASE_PROJECT_ID &&
@@ -445,7 +437,7 @@ export async function background(io: Server) {
   );
   const watch = Notice.watch([{ $match: { operationType: "insert" } }]);
   watch.on("change", async (e: any) => {
-    for (const name of ["email", "push"])
+    for (const name of mailProvider() ? ["email", "push"] : ["push"])
       await queue
         .add(
           name,
@@ -467,8 +459,6 @@ export async function background(io: Server) {
         .catch(() => {});
     // Latest entries expire after 90 seconds. Reads also require a matching active assignment and timestamp.
   });
-  if (prod && !process.env.SMTP_HOST)
-    console.warn("Transactional email unavailable");
   return {
     redis,
     close: async () => {

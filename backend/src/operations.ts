@@ -18,8 +18,9 @@ import {
   Location,
 } from "./models.js";
 import { id, stockRows } from "./catalog.js";
-import { active, gatewayReady } from "./orders.js";
+import { active, gatewayMode } from "./orders.js";
 import { prod } from "./config.js";
+import { mailProvider } from "./mail.js";
 export async function members(room: string) {
   const [kind, key] = room.split(":");
   if (!id.safeParse(key).success) fail(404, "Conversation unavailable.");
@@ -58,12 +59,21 @@ ops.get(
         "status slotLabel partner store slotEnd estimatedArrival +deliveryIssue",
       )
       .sort("-updatedAt")
-      .lean();
+      .lean<{
+        _id: mongoose.Types.ObjectId;
+        status: string;
+        slotLabel?: string;
+        partner?: mongoose.Types.ObjectId;
+        store?: string;
+        estimatedArrival?: Date;
+        deliveryIssue?: string;
+        slotEnd?: Date;
+      }[]>();
     const points = await Location.find({
       order: { $in: orders.map((o) => o._id) },
     })
       .select("order point accuracy at simulated")
-      .lean();
+      .lean<{ order: mongoose.Types.ObjectId }[]>();
     const locations = new Map(points.map((p) => [String(p.order), p]));
     res.json({
       data: orders.map((o) => ({
@@ -156,7 +166,7 @@ ops.patch("/me", async (req, res) =>
             promo: z.boolean().optional(),
           })
           .parse(req.body),
-        { new: true },
+        { returnDocument: "after" },
       ),
     ),
   }),
@@ -164,20 +174,21 @@ ops.patch("/me", async (req, res) =>
 ops.get("/integrations", (_req, res) =>
   res.json({
     data: {
-      payments: gatewayReady()
-        ? "Razorpay test"
+      payments: gatewayMode()
+        ? "Razorpay " + gatewayMode()
         : prod
           ? "COD only"
           : "COD + labeled simulation",
-      email: process.env.SMTP_HOST
-        ? "SMTP configured"
-        : "Local development outbox",
+      email: mailProvider()
+        ? mailProvider() + " configured"
+        : "Email disabled",
       assistant: process.env.AI_API_KEY
         ? "Provider configured"
         : "Catalog search fallback",
       routing: process.env.ROUTING_API_URL
         ? "Road routing configured"
         : "No routing provider",
+      geocoding: process.env.GEOCODING_API_URL ? "Address lookup configured" : "Manual address entry",
       turn: process.env.TURN_SECRET
         ? "TURN configured"
         : "Direct connections only",
@@ -232,7 +243,7 @@ ops.patch("/tickets/:id", allow("support", "admin"), async (req, res) => {
       },
       ...(v.note ? { $push: { notes: v.note } } : {}),
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!t) fail(409, "Ticket already assigned.");
   await Notice.create({

@@ -135,7 +135,7 @@ for (const [category, names] of groups)
           allergens: [],
         },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: "after" },
     );
     // Existing installations may have missing images on both the base SKU and its packs.
     await Product.updateMany(
@@ -182,7 +182,7 @@ for (const p of await Product.find({
         active: true,
       },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   );
   await Batch.updateOne(
     { product: v._id, store: "market", code: "opening" },

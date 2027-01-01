@@ -1,0 +1,33 @@
+# Disposable, isolated production-mode stack. No development env files or data.
+services:
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'try {rs.status()} catch(e) {rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"mongo:27017\"}]})}; if (!db.hello().isWritablePrimary) quit(1)'"]
+      interval: 5s
+      timeout: 15s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+  backend:
+    build: .
+    environment:
+      PORT: 8080
+      RAILWAY_SERVICE_ID: local-verification
+      MONGODB_URI: mongodb://mongo:27017/release_check?replicaSet=rs0
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${VERIFY_SECRET:?Use node scripts/verify-docker.mjs}
+      CLIENT_URL: https://shop.fresh.test:4463
+      STAFF_CLIENT_ORIGINS: https://staff.fresh.test:4463
+      RAZORPAY_MODE: "off"
+    depends_on:
+      mongo: {condition: service_healthy}
+      redis: {condition: service_started}
+    ports: ["127.0.0.1:4464:8080"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 10s
+      retries: 24

@@ -68,7 +68,7 @@ export const productSchema = z.object({
   origin: z.string().max(150).optional(),
   ingredients: z.array(z.string().max(100)).max(100).optional(),
   allergens: z.array(z.string().max(100)).max(100).optional(),
-  nutrition: z.record(z.string().max(50)).optional(),
+  nutrition: z.record(z.string(), z.string().max(50)).optional(),
   images: z
     .array(z.string().regex(/^[/]images[/][a-z-]+[.]webp$/))
     .max(8)
@@ -244,11 +244,11 @@ catalog.put("/banners/:id", allow("admin"), async (req, res) => {
     data: await Banner.findByIdAndUpdate(
       id.parse(req.params.id),
       { copy },
-      { new: true },
+      { returnDocument: "after" },
     ),
   });
 });
-const openingBatch = z.object({
+export const openingBatch = z.object({
   store: storeCode,
   code: z.string().trim().min(1).max(60),
   qty: z.number().int().min(1).max(10000),
@@ -335,7 +335,7 @@ catalog.patch(
         : fields;
       const p = await Product.findByIdAndUpdate(key, update, {
         session,
-        new: true,
+        returnDocument: "after",
         runValidators: true,
       });
       if (!p) fail(404, "Product missing.");
@@ -372,7 +372,7 @@ catalog.post("/inventory", allow("warehouse", "admin"), async (req, res) => {
     const batch = await Batch.findOneAndUpdate(
       filter,
       { $inc: { qty: v.delta }, $setOnInsert: { expires: v.expires } },
-      { new: true, upsert: v.delta >= 0, session },
+      { returnDocument: "after", upsert: v.delta >= 0, session },
     );
     if (!batch) fail(409, "Insufficient stock.");
     await Audit.create(
@@ -404,7 +404,7 @@ catalog.put("/basket", async (req, res) => {
     data: await Basket.findOneAndUpdate(
       { user: res.locals.user._id },
       { $set: v },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: "after" },
     ),
   });
 });
@@ -417,7 +417,7 @@ catalog.post("/basket/merge", async (req, res) => {
     const b = await Basket.findOneAndUpdate(
       { user },
       { $setOnInsert: { user } },
-      { upsert: true, new: true, session },
+      { upsert: true, returnDocument: "after", session },
     );
     if (b.merges.includes(v.key)) return;
     const map = new Map<string, number>(
