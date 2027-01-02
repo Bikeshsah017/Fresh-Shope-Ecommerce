@@ -137,6 +137,8 @@ test("bootstrap preserves NPR, avoids duplicate stock and admin resets, and conv
       (await User.findOne({ role: "admin" }).select("+hash")).hash,
       hash,
     );
+    const { initializePracticeCatalog } = await import("../dist/practiceCatalog.js");
+    await initializePracticeCatalog(name);
     assert.equal(await Product.countDocuments(), 2);
     assert.equal(await Batch.countDocuments(), 1);
     assert.equal((await Product.findOne({ sku: "EXISTING" })).price, 10000);
@@ -152,6 +154,39 @@ test("bootstrap preserves NPR, avoids duplicate stock and admin resets, and conv
   } finally {
     if (mongoose.connection.name === name)
       await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
+  }
+});
+
+test("practice setup populates only empty inventory once and preserves edits", async () => {
+  const { initializePracticeCatalog } = await import("../dist/practiceCatalog.js");
+  const { migrateMarket } = await import("../dist/nepal.js");
+  const { Product, User, Banner, Batch, Order } = await import("../dist/models.js");
+  const testName = name + "_practice";
+  const db = new URL(uri.href);
+  db.pathname = "/" + testName;
+  await mongoose.connect(db.href);
+  try {
+    await migrateMarket();
+    await Promise.all([Product.init(), Batch.init(), Banner.init()]);
+    await assert.rejects(initializePracticeCatalog("wrong-db"), /confirmation/);
+    await initializePracticeCatalog(testName);
+    assert.equal(await Product.countDocuments({ parent: null }), 64);
+    assert.equal(await Product.countDocuments({ parent: { $ne: null } }), 32);
+    assert.equal(await Banner.countDocuments(), 3);
+    assert.equal(await Batch.countDocuments(), 96);
+    assert.equal(await User.countDocuments(), 0);
+    assert.equal(await Order.countDocuments(), 0);
+    const apple = await Product.findOne({ sku: "FS-0001" });
+    assert.equal(await Product.countDocuments({ parent: apple._id }), 1);
+    await Batch.updateOne({ product: apple._id }, { qty: 2 });
+    await Banner.updateOne({ position: 0 }, { "copy.0": "Custom" });
+    await initializePracticeCatalog(testName);
+    assert.equal((await Batch.findOne({ product: apple._id })).qty, 2);
+    assert.equal((await Banner.findOne({ position: 0 })).copy[0], "Custom");
+    assert.equal(await Product.countDocuments(), 96);
+  } finally {
+    if (mongoose.connection.name === testName) await mongoose.connection.dropDatabase();
     await mongoose.disconnect();
   }
 });

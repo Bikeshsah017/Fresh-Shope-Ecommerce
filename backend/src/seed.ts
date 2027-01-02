@@ -1,4 +1,10 @@
 import { ensureMarketSlots } from "./deliverySlots.js";
+import {
+  banners,
+  openingProducts,
+  alternatePack,
+  packCategories,
+} from "./practiceCatalog.js";
 import mongoose from "mongoose";
 import { seedDevelopmentAccounts } from "./developmentAccounts.js";
 import { cfg, prod } from "./config.js";
@@ -16,172 +22,46 @@ if (prod) throw Error("Development seed requires a development database.");
 import { migrateMarket } from "./nepal.js";
 await mongoose.connect(cfg.MONGODB_URI);
 await migrateMarket();
-const banners = [
-  [
-    "The harvest edit",
-    "Your daily dose",
-    "of fresh.",
-    "Seasonal fruits, crisp vegetables, and everyday essentials, all in one basket.",
-    "Shop the harvest",
-    "/shop",
-  ],
-  [
-    "The bakery edit",
-    "Fresh from",
-    "the oven.",
-    "Explore the bakery shelf for sourdough, soft rolls, and everyday loaves.",
-    "Shop bakery",
-    "/shop?category=Bakery",
-  ],
-  [
-    "The pantry edit",
-    "Stock up on",
-    "the good stuff.",
-    "Find grains, pulses, and kitchen staples for the week ahead.",
-    "Shop pantry",
-    "/shop?category=Pantry",
-  ],
-];
-
 for (const [position, copy] of banners.entries())
   await Banner.updateOne(
     { position },
     { $setOnInsert: { copy } },
     { upsert: true },
   );
-const groups = [
-  [
-    "Fresh Fruits",
-    "Gala Apples|Cavendish Bananas|Alphonso Mangoes|Pomegranates|Green Grapes|Navel Oranges|Papaya|Watermelon",
-  ],
-  [
-    "Vegetables",
-    "Vine Tomatoes|Broccoli|Baby Carrots|Red Onions|Bell Peppers|French Beans|Sweet Potatoes|Garden Peas",
-  ],
-  [
-    "Organic",
-    "Organic Spinach|Organic Cucumbers|Organic Beetroot|Organic Kale|Organic Carrots|Organic Brown Rice|Organic Moong Dal|Organic Flaxseed",
-  ],
-  [
-    "Bakery",
-    "Sourdough Loaf|Whole Wheat Bread|Dinner Rolls|Multigrain Loaf|Sesame Bagels|Rye Bread|Butter Croissants|Pita Bread",
-  ],
-  [
-    "Healthy Snacks",
-    "Oat Cookies|Roasted Chickpeas|Millet Crackers|Rice Cakes|Peanut Chikki|Puffed Millet|Roasted Makhana|Baked Banana Chips",
-  ],
-  [
-    "Dry Fruits",
-    "California Almonds|Whole Cashews|Golden Raisins|Medjool Dates|Pistachios|Walnut Halves|Dried Apricots|Dried Figs",
-  ],
-  [
-    "Fresh Juices",
-    "Orange Juice|Apple Juice|Watermelon Juice|Pineapple Juice|Guava Juice|Pomegranate Juice|Carrot Juice|Sweet Lime Juice",
-  ],
-  [
-    "Pantry",
-    "Basmati Rice|Rolled Oats|Chana Dal|Whole Wheat Flour|Coconut Oil|Cumin Seeds|Turmeric Powder|Jaggery Cubes",
-  ],
-];
-const photos: Record<string, string> = {
-  "Gala Apples": "apples",
-  "Cavendish Bananas": "bananas",
-  "Vine Tomatoes": "tomatoes",
-  Broccoli: "broccoli",
-  "Sourdough Loaf": "bread",
-  "Oat Cookies": "cookies",
-  "California Almonds": "almonds",
-  "Orange Juice": "juice",
-};
-let index = 0;
-for (const [category, names] of groups)
-  for (const [i, name] of names.split("|").entries()) {
-    const slug = name.toLowerCase().replaceAll(" ", "-");
-    const image = "/images/" + (photos[name] ?? slug) + ".webp";
-    const price = [129, 59, 49, 89, 99, 149, 99, 79][index % 8] * 160;
-    const unit =
-      category === "Fresh Juices"
-        ? "500 ml"
-        : category === "Bakery"
-          ? "1 pack"
-          : category === "Fresh Fruits"
-            ? "1 kg"
-            : category === "Vegetables"
-              ? "500 g"
-              : "250 g";
-    const item = await Product.findOneAndUpdate(
-      { slug },
-      {
-        $setOnInsert: {
-          name,
-          category,
-          sku: "FS-" + String(++index).padStart(4, "0"),
-          unit,
-          description:
-            name +
-            " from our " +
-            category.toLowerCase() +
-            " collection. Packed in " +
-            unit +
-            " portions.",
-          price,
-          original: price + 3200,
-          organic: category === "Organic",
-          featured: !!photos[name],
-          seasonal: i < 2,
-          active: true,
-          image,
-          ingredients: [],
-          allergens: [],
-        },
-      },
-      { upsert: true, returnDocument: "after" },
-    );
-    // Existing installations may have missing images on both the base SKU and its packs.
-    await Product.updateMany(
-      {
-        $or: [{ _id: item._id }, { parent: item._id }],
-        image: { $in: [null, ""] },
-      },
-      { $set: { image: item.image || image } },
-    );
-    await Batch.updateOne(
-      { product: item._id, store: "market", code: "opening" },
-      {
-        $setOnInsert: {
-          qty: 80,
-          expires: new Date(Date.now() + 90 * 86400000),
-        },
-      },
-      { upsert: true },
-    );
-  }
-for (const p of await Product.find({
-  parent: null,
-  category: { $in: ["Fresh Fruits", "Vegetables", "Dry Fruits", "Organic"] },
-})) {
-  const unit = p.unit === "250 g" ? "500 g" : "250 g";
-  const factor = p.unit === "250 g" ? 2 : p.unit === "1 kg" ? 0.25 : 0.5;
-  const slug = p.slug + "-" + unit.replace(" ", "");
-  const v = await Product.findOneAndUpdate(
+for (const row of openingProducts()) {
+  const { slug, image } = row;
+  const item = await Product.findOneAndUpdate(
     { slug },
+    { $setOnInsert: row },
+    { upsert: true, returnDocument: "after" },
+  );
+  // Existing installations may have missing images on both the base SKU and its packs.
+  await Product.updateMany(
+    {
+      $or: [{ _id: item._id }, { parent: item._id }],
+      image: { $in: [null, ""] },
+    },
+    { $set: { image: item.image || image } },
+  );
+  await Batch.updateOne(
+    { product: item._id, store: "market", code: "opening" },
     {
       $setOnInsert: {
-        parent: p._id,
-        slug,
-        name: p.name,
-        category: p.category,
-        description: p.name + " in a " + unit + " pack.",
-        sku: p.sku + "-B",
-        unit,
-        price: Math.round(p.price * factor),
-        original: Math.round(p.original * factor),
-        organic: p.organic,
-        featured: false,
-        image: p.image,
-        active: true,
+        qty: 80,
+        expires: new Date(Date.now() + 90 * 86400000),
       },
     },
+    { upsert: true },
+  );
+}
+for (const p of await Product.find({
+  parent: null,
+  category: { $in: packCategories },
+})) {
+  const pack = alternatePack(p);
+  const v = await Product.findOneAndUpdate(
+    { slug: pack.slug },
+    { $setOnInsert: pack },
     { upsert: true, returnDocument: "after" },
   );
   await Batch.updateOne(

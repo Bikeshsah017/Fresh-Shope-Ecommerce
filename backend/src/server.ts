@@ -26,6 +26,10 @@ import { migrateMarket } from "./nepal.js";
 await mongoose.connect(cfg.MONGODB_URI);
 await migrateMarket();
 await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
+if (prod && process.env.PRACTICE_CATALOG_DATABASE) {
+  const { initializePracticeCatalog } = await import("./practiceCatalog.js");
+  await initializePracticeCatalog(process.env.PRACTICE_CATALOG_DATABASE);
+}
 const app = express();
 app.disable("x-powered-by");
 if (prod && process.env.RENDER === "true") app.set("trust proxy", 1);

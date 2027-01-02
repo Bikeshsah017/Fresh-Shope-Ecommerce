@@ -85,18 +85,18 @@ export function Home() {
     queryKey: ["banners"],
     queryFn: () => get("/banners"),
   });
-  const banners: string[][] =
-    bannerQuery.data?.map((r: { copy: string[] }) => r.copy) || [];
-  if (!banners.length)
-    return (
-      <p>
-        {bannerQuery.error
-          ? err(bannerQuery.error)
-          : bannerQuery.isLoading
-            ? "Loading the market…"
-            : "Market catalog has not been seeded."}
-      </p>
-    );
+  const slides = bannerQuery.data?.map((r: { copy: string[] }) => r.copy);
+  // A missing or unavailable promotion must never hide the catalog.
+  const banners: string[][] = slides?.length ? slides : [[
+    "Fresh Shops",
+    "Your daily dose",
+    "of fresh.",
+    "Explore groceries and everyday essentials for your next delivery.",
+    "Shop all",
+    "/shop",
+  ]];
+  const featured = data?.filter((p) => p.featured);
+  const favorites = featured?.length ? featured : data;
   const current = slide % banners.length;
   const b = banners[current];
   return (
@@ -234,15 +234,16 @@ export function Home() {
       </div>
       {error ? (
         <p role="alert">{err(error)}</p>
+      ) : !isLoading && !favorites?.length ? (
+        <p>Products are coming soon. Please check back later.</p>
       ) : (
         <div className="products">
           {isLoading
             ? Array.from({ length: 4 }, (_, i) => (
                 <div className="skeleton" key={i} />
               ))
-            : data
-                ?.filter((p) => p.featured)
-                .slice(0, 8)
+            : favorites
+                ?.slice(0, 8)
                 .map((p) => <Card p={p} key={p._id} />)}
         </div>
       )}

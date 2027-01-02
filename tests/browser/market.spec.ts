@@ -35,6 +35,21 @@ test("catalog photos load for every pack and sign-in can reveal and hide the pas
   await expect(input).toHaveAttribute("type", "password");
   await expect(page).toHaveURL(/\/login$/);
 });
+test("homepage stays usable when no banners or featured flags exist", async ({ page }) => {
+  await page.route("**/api/v1/banners", route => route.fulfill({ json: { data: [] } }));
+  await page.route("**/api/v1/products?**", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const item of json.data) item.featured = false;
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Shop by category" })).toBeVisible();
+  await expect(page.locator(".products article.product")).toHaveCount(8);
+  await page.getByRole("link", { name: "Shop all", exact: true }).last().click();
+  await expect(page).toHaveURL(/\/shop$/);
+});
+
 test("admin can open the fleet map and sales breakdown", async ({ page }) => {
   await login(page, "admin");
   await expect(page.getByText("Total orders", { exact: true })).toBeVisible();
