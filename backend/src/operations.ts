@@ -3,7 +3,7 @@ import { blocked } from "./management.js";
 import mongoose from "mongoose";
 import { Router } from "express";
 import { z } from "zod";
-import { auth, allow, fail, profile } from "./auth.js";
+import { auth, allow, displayName, fail, profile } from "./auth.js";
 import {
   User,
   Token,
@@ -162,7 +162,7 @@ ops.patch("/me", async (req, res) =>
         res.locals.user._id,
         z
           .object({
-            name: z.string().min(2).max(80),
+            name: displayName,
             promo: z.boolean().optional(),
           })
           .parse(req.body),

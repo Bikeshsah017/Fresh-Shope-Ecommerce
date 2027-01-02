@@ -199,7 +199,7 @@ test("registration creates customers, rotates sessions, rejects reused refresh c
   other = r.data;
   assert.equal(other.user.role, "customer");
   assert.equal(other.user.verified, false);
-  assert.equal(other.user.name, "Shopper");
+  assert.equal(other.user.name, "new");
   const headers = { Cookie: r.cookie, Origin: "http://localhost:5173" };
   assert.equal(
     (await request("POST", "/auth/refresh", null, {}, headers)).status,
@@ -221,6 +221,18 @@ test("registration creates customers, rotates sessions, rejects reused refresh c
     ).status,
     403,
   );
+});
+test("display names survive login, including legacy accounts and profile updates", async () => {
+  const login = { email: "sunita@fresh.example", password: secret };
+  const registered = await ok("POST", "/auth/register", null, { ...login, name: "  Sunita Shah  " });
+  assert.equal(registered.user.name, "Sunita Shah");
+  assert.equal((await ok("POST", "/auth/login", null, login)).user.name, "Sunita Shah");
+  await db.collection("users").updateOne({ email: login.email }, { $set: { name: "Shopper" } });
+  const legacy = await ok("POST", "/auth/login", null, login);
+  assert.equal(legacy.user.name, "sunita");
+  assert.equal((await request("PATCH", "/me", legacy.access, { name: "    " })).status, 422);
+  assert.equal((await ok("PATCH", "/me", legacy.access, { name: " Sunita S " })).name, "Sunita S");
+  assert.equal((await ok("POST", "/auth/login", null, login)).user.name, "Sunita S");
 });
 test("delivery dates roll over at Nepal midnight, including New Year", async () => {
   const { marketSchedule } = await import("../dist/deliverySlots.js");

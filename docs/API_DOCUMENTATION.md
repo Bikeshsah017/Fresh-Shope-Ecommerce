@@ -6,7 +6,7 @@ Open `/api/docs` or retrieve `/api/v1/openapi.json` for the route inventory. Swa
 
 | Method and path | Purpose and access |
 | --- | --- |
-| POST /auth/register, /auth/login | Both accept only email and password. Registration requires 10 to 128 password characters, creates a customer named Shopper and signs them in immediately. Neither endpoint sends email or requires a code. |
+| POST /auth/register, /auth/login | Both require email and password. Registration accepts an optional display name (`name`, 2 to 80 characters after trimming), requires 10 to 128 password characters and signs the customer in immediately. The default display name is the part of the email before @. Neither endpoint sends email or requires a code. |
 | GET /auth/portals | Returns the storefront origin for staff sign-in. |
 | POST /auth/refresh, /auth/logout | Rotate or revoke the refresh-cookie session |
 | GET /products | Filter q, category, featured, organic, offers, min, max, sort, page and limit. Use `offers=true` for discounted products. |

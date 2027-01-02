@@ -6,7 +6,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Minus, ArrowRight, Trash2, Eye, EyeOff, Truck, MapPin, ReceiptText, CheckCircle2 } from "lucide-react";
-import { api, get, err, rs, useShop, enterWorkspace } from "./state";
+import { api, get, err, rs, useShop, enterWorkspace, storefrontOrigin } from "./state";
 import { useDeliveryStore, useProducts } from "./Market";
 import { Empty, Photo } from "./ui";
 import { Room } from "./room";
@@ -63,6 +63,8 @@ export function Field({
   required = true,
   defaultValue,
   minLength,
+  maxLength,
+  autoComplete,
 }: {
   name: string;
   label: string;
@@ -70,6 +72,8 @@ export function Field({
   required?: boolean;
   defaultValue?: string;
   minLength?: number;
+  maxLength?: number;
+  autoComplete?: string;
 }) {
   return (
     <label>
@@ -80,6 +84,8 @@ export function Field({
         required={required}
         defaultValue={defaultValue}
         minLength={minLength}
+        maxLength={maxLength}
+        autoComplete={autoComplete}
       />
     </label>
   );
@@ -87,9 +93,27 @@ export function Field({
 export function AuthPage() {
   const loc = useLocation();
   const signup = new URLSearchParams(loc.search).get("mode") === "signup";
-  const { login } = useShop();
+  const { login, ready } = useShop();
   const nav = useNavigate();
   const action = signup ? "register" : "login";
+  // Render accepts credentials only from the configured storefront origin.
+  const portal = useQuery({
+    queryKey: ["storefront-origin"],
+    queryFn: storefrontOrigin,
+    enabled: window.location.hostname.endsWith(".vercel.app"),
+    staleTime: Infinity,
+  });
+  const destination = portal.data;
+  useEffect(() => {
+    if (!destination || destination === window.location.origin) return;
+    const url = new URL("/login", destination);
+    if (signup) url.searchParams.set("mode", "signup");
+    const staffReturn = new URLSearchParams(loc.search).get("staffReturn");
+    if (staffReturn) url.searchParams.set("staffReturn", staffReturn);
+    window.location.replace(url.href);
+  }, [destination, loc.search, signup]);
+  if (portal.isLoading || (destination && destination !== window.location.origin))
+    return <p role="status">Opening the sign-in page…</p>;
   return (
     <section className="auth-layout">
       <div className="auth-photo" aria-hidden="true" />
@@ -108,18 +132,35 @@ export function AuthPage() {
         <Form
           key={action}
           label={signup ? "Create your account" : "Sign in"}
-          submit={async ({ email, password }) => {
-            const response = await api.post("/auth/" + action, { email, password });
+          disabled={!ready}
+          submit={async ({ name, email, password }) => {
+            const display = name?.trim();
+            if (signup && name && (!display || display.length < 2))
+              throw new Error("Enter at least two characters or leave the display name blank.");
+            const response = await api.post("/auth/" + action, {
+              email: email.trim(),
+              password,
+              ...(signup && display ? { name: display } : {}),
+            }).catch(error => {
+              if (signup && error.response?.status === 409)
+                throw new Error("An account with this email already exists. Please sign in.");
+              throw error;
+            });
             const session = response.data.data;
             if (enterWorkspace(session)) return;
             await login(session);
-            nav(loc.state?.from || "/");
+            nav(loc.state?.from || "/", { replace: true });
           }}
         >
-          <Field name="email" label="Email address" type="email" />
+          {signup && (
+            <Field name="name" label="Display name (optional)" required={false}
+              minLength={2} maxLength={80} autoComplete="nickname" />
+          )}
+          <Field name="email" label="Email address" type="email" autoComplete="username" />
           <PasswordField signingIn={!signup} />
         </Form>
         <div className="links">
+          {signup ? "Already have an account?" : "New to Fresh Shops?"}
           <Link state={loc.state} to={signup ? "/login" : "/login?mode=signup"}>
             {signup ? "Sign in" : "Create account"}
           </Link>
@@ -140,6 +181,7 @@ export function PasswordField({ signingIn }: { signingIn: boolean }) {
           type={visible ? "text" : "password"}
           required
           minLength={signingIn ? 1 : 10}
+          maxLength={128}
           autoComplete={signingIn ? "current-password" : "new-password"}
         />
         <button
@@ -1084,14 +1126,14 @@ export function Assistant() {
   );
 }
 export function Account() {
-  const { user, logout, notify } = useShop();
+  const { user, logout, notify, saveProfile } = useShop();
   const nav = useNavigate();
   const qc = useQueryClient();
   return (
     <>
       <h1>My account</h1>
       <div className="columns">
-        <div className="panel">
+        <div className="panel account-profile">
           <h2>{user?.name}</h2>
           <p>{user?.email}</p>
           <div className="links">
@@ -1110,13 +1152,14 @@ export function Account() {
           </div>
           <Form
             label="Save profile"
-            submit={async (v) => {
-              await api.patch("/me", v);
+            submit={async ({ name }) => {
+              if (name.trim().length < 2) throw new Error("Enter at least two characters.");
+              await saveProfile(name.trim());
               notify("Profile saved");
-              location.reload();
             }}
           >
-            <Field name="name" label="Display name" defaultValue={user?.name} />
+            <Field key={user?.name} name="name" label="Display name" defaultValue={user?.name}
+              minLength={2} maxLength={80} autoComplete="nickname" />
           </Form>
           <button
             onClick={async () => {

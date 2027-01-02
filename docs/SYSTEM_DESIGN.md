@@ -2,7 +2,7 @@
 
 ## Runtime and trust boundaries
 
-One Node process hosts Express, Socket.IO and optional notification workers. The browser keeps its access token in memory. An HttpOnly cookie carries the opaque seven-day refresh credential, and the database stores its SHA-256 digest. JWTs expire after fifteen minutes. Refresh replaces the credential, preserves the session family and invalidates the old refresh digest. API and socket authorization check the user and session family. Logout removes the session. Registration and login use only email and password. No verification or reset messages are sent. Passwords use Argon2id. Public registration always creates customer accounts.
+One Node process hosts Express, Socket.IO and optional notification workers. The browser keeps its access token in memory. An HttpOnly cookie carries the opaque seven-day refresh credential, and the database stores its SHA-256 digest. JWTs expire after fifteen minutes. Refresh replaces the credential, preserves the session family and invalidates the old refresh digest. API and socket authorization check the user and session family. Logout removes the session. Registration and login use email and password. Registration also accepts an optional display name. No verification or reset messages are sent. Passwords use Argon2id. Public registration always creates customer accounts.
 
 The API restricts origins, requires an application header for mutations and checks the origin on cookie-authenticated writes. Production cookies use Secure and SameSite=None. Rate limits cover account flows and uploads. Password hashes, OTP material and push tokens are excluded from normal model selections. Operational logging emits status and error class without request or message bodies.
 

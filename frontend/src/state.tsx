@@ -139,6 +139,7 @@ type State = {
   update: (id: string, delta: number) => Promise<void>;
   save: (id: string) => Promise<void>;
   login: (v: any) => Promise<void>;
+  saveProfile: (name: string) => Promise<void>;
   logout: () => Promise<void>;
   notify: (s: string) => void;
   message: string;
@@ -157,6 +158,7 @@ export function Provider({ children }: { children: ReactNode }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     current = useRef(cart),
     confirmed = useRef(cart),
+    basketUnavailable = useRef(false),
     session = useRef(0),
     queue = useRef(Promise.resolve());
   function notify(s: string) {
@@ -174,6 +176,7 @@ export function Provider({ children }: { children: ReactNode }) {
     cache.clear();
     U(null);
     confirmed.current = empty();
+    basketUnavailable.current = false;
     put(confirmed.current);
   }
   async function login(v: any) {
@@ -184,15 +187,27 @@ export function Provider({ children }: { children: ReactNode }) {
       return;
     }
     const g = guest();
-    let b;
-    if (g.lines.length || g.saved.length) {
-      b = (await api.post("/basket/merge", g)).data.data;
-      localStorage.removeItem("fresh-guest");
-    } else b = await get("/basket");
+    let b: Cart | undefined;
+    try {
+      if (g.lines.length || g.saved.length) {
+        b = (await api.post("/basket/merge", g)).data.data;
+        localStorage.removeItem("fresh-guest");
+      } else b = await get("/basket");
+    } catch (error) {
+      if (version !== session.current) throw error;
+      // A basket outage must not turn a successful signup into a second registration.
+      notify("Signed in. Refresh the page to reload your basket.");
+    }
     if (version !== session.current) return;
-    confirmed.current = b;
-    put(b);
+    basketUnavailable.current = !b;
+    confirmed.current = b ?? empty();
+    put(confirmed.current);
     U(v.user);
+  }
+  async function saveProfile(name: string) {
+    const { data } = await api.patch("/me", { name });
+    const updated: Account = data.data;
+    U(current => current?.id === updated.id ? updated : current);
   }
   useEffect(() => {
     const end = clearSession;
@@ -230,6 +245,10 @@ export function Provider({ children }: { children: ReactNode }) {
     };
   }, [user]);
   async function change(c: Cart) {
+    if (basketUnavailable.current) {
+      notify("Refresh to load your saved basket before making changes.");
+      return false;
+    }
     if (c.lines.length > 100 || c.saved.length > 500) {
       notify(c.lines.length > 100 ? "Your basket holds up to 100 different products." : "Your wishlist holds up to 500 products.");
       return false;
@@ -317,6 +336,7 @@ export function Provider({ children }: { children: ReactNode }) {
         update,
         save,
         login,
+        saveProfile,
         logout,
         notify,
         message,

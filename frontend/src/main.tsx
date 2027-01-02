@@ -270,9 +270,9 @@ function Frame() {
               </div>
             )}
           </form>
-          <Link className="accountlink" to={user ? "/account" : "/login"}>
+          <Link className="accountlink" to={user ? "/account" : "/login"} title={user?.name}>
             <UserRound size={19} />
-            <span>{user ? user.name.split(" ")[0] : "Sign in"}</span>
+            <span>{user ? user.name : "Sign in"}</span>
           </Link>
           <button className="cartbutton" onClick={() => D(true)}>
             <ShoppingBasket size={18} />

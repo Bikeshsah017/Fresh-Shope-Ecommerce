@@ -87,7 +87,7 @@ Field acceptance still requires real courier phones over HTTPS, a real dispatch 
 
 ## Accounts and seed
 
-Register a customer through the storefront with an email address and password. Signup signs the customer in immediately under the default display name Shopper. The address is an unverified login identifier. No verification or reset links are generated. Save your password securely. On new production installations the initial administrator can sign in as `admin@fresh.invalid` with the chosen bootstrap password. Development accounts use the credentials below.
+Register a customer through the storefront with an email address and password. Signup signs the customer in immediately. Customers can enter a display name or use the part of their email before @. Change it under My account. The address is an unverified login identifier. No verification or reset links are generated. Save your password securely. On new production installations the initial administrator can sign in as `admin@fresh.invalid` with the chosen bootstrap password. Development accounts use the credentials below.
 
 The development seed creates missing admin, warehouse, dispatch, support, delivery and customer accounts. It writes a random password per new account to **`backend/.local/accounts.txt`**. Use the generated email and password for the desired role on the main sign-in page. Account credentials are local files and must stay private. Re-running the seed preserves existing passwords, orders and stock adjustments. It adds missing catalog entries and upcoming slots. The development seed includes one clearly identified sample purchase and review. Test fixtures omit this purchase.
 

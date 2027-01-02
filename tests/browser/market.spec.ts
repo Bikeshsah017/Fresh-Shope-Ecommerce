@@ -171,7 +171,8 @@ test("one login routes each role and public sign-up stays in the shop", async ({
   await expect(page).toHaveURL(/4063[/]login/);
   await page.getByRole("link", { name: "Create account" }).click();
   await expect(page).toHaveURL(/4063[/]login[?]mode=signup/);
-  await expect(page.locator(".auth-fields input")).toHaveCount(2);
+  await expect(page.locator(".auth-fields input")).toHaveCount(3);
+  await expect(page.getByLabel("Display name")).toBeVisible();
   await expect(page.getByLabel("Email address")).toBeVisible();
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await expect(page.getByRole("combobox")).toHaveCount(0);
@@ -194,6 +195,57 @@ test("one login routes each role and public sign-up stays in the shop", async ({
   await expect(page).toHaveURL(/4063[/]$/);
   await page.goto("http://127.0.0.1:4064/admin");
   await expect(page).toHaveURL(/4063[/]login/);
+});
+test("signup, editing a name and signing back in keep the account label in sync", async ({ page }) => {
+  const email = randomUUID() + "@fresh.example";
+  const password = randomUUID();
+  const header = page.locator(".accountlink");
+  const fields = page.locator(".auth-fields");
+  async function fillCredentials(pass: string) {
+    await fields.getByLabel("Email address").fill(email);
+    await fields.getByLabel("Password", { exact: true }).fill(pass);
+  }
+  await page.goto("/login?mode=signup");
+  await fields.getByLabel("Display name").fill("  Nisha Shah  ");
+  await fillCredentials(password);
+  await fields.getByRole("button", { name: "Create your account" }).click();
+  await expect(header).toHaveText("Nisha Shah");
+  await header.click();
+  await page.getByLabel("Display name").fill("Nisha Rai");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(header).toHaveText("Nisha Rai");
+  await expect(page.getByRole("heading", { name: "Nisha Rai" })).toBeVisible();
+  await page.reload();
+  await expect(header).toHaveText("Nisha Rai");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(header).toHaveText("Sign in");
+  await header.click();
+  await fields.getByRole("link", { name: "Create account" }).click();
+  await expect(fields.getByLabel("Display name")).toBeVisible();
+  await fillCredentials(password);
+  await fields.getByRole("button", { name: "Create your account" }).click();
+  await expect(fields.getByRole("alert")).toContainText("already exists");
+  await fields.getByRole("link", { name: "Sign in" }).click();
+  await expect(fields.getByLabel("Display name")).toHaveCount(0);
+  await fillCredentials("incorrect-password");
+  await fields.getByRole("button", { name: "Sign in" }).click();
+  await expect(fields.getByRole("alert")).toContainText("incorrect");
+  await fillCredentials(password);
+  await fields.getByRole("button", { name: "Sign in" }).click();
+  await expect(header).toHaveText("Nisha Rai");
+});
+test("email-only signup keeps the account visible if the basket is temporarily unavailable", async ({ page }) => {
+  const handle = "guest-" + randomUUID();
+  await page.goto("/login?mode=signup");
+  await page.route("**/api/v1/basket", route => route.fulfill({ status: 503 }));
+  await page.getByLabel("Email address").fill(handle + "@fresh.example");
+  await page.getByLabel("Password", { exact: true }).fill(randomUUID());
+  await page.getByRole("button", { name: "Create your account" }).click();
+  await expect(page.locator(".accountlink")).toHaveText(handle);
+  await expect(page.getByRole("status")).toContainText("reload your basket");
+  await page.unroute("**/api/v1/basket");
+  await page.reload();
+  await expect(page.locator(".accountlink")).toHaveText(handle);
 });
 test("responsive storefront, search, guest basket merge and COD checkout", async ({
   page,

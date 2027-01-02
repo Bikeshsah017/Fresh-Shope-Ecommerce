@@ -57,7 +57,8 @@ export async function verifyCookies({
       await account
         .getByRole("heading", { name: "Create your account" })
         .waitFor();
-      assert.equal(await account.locator("input").count(), 2);
+      assert.equal(await account.locator("input").count(), 3);
+      await account.getByLabel("Display name").waitFor();
       await account.getByRole("link", { name: "Sign in", exact: true }).click();
       await page.waitForURL(store + "/login");
     }

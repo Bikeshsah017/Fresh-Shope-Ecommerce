@@ -10,9 +10,12 @@ export function fail(status: number, message: string): never {
   throw Object.assign(new Error(message), { status });
 }
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+export const displayName = z.string().trim().min(2).max(80);
+const emailHandle = (email: string) => email.split("@")[0];
 export const profile = (u: any) => ({
   id: String(u._id),
-  name: u.name,
+  // Older registrations stored the same placeholder for every customer.
+  name: u.role === "customer" && u.name === "Shopper" ? emailHandle(u.email) : u.name,
   email: u.email,
   role: u.role,
   verified: u.verified,
@@ -183,9 +186,9 @@ accounts.use((req, res, next) => {
   next();
 });
 accounts.post("/register", async (req, res) => {
-  const v = z.object({ email, password }).parse(req.body);
+  const v = z.object({ email, password, name: displayName.optional() }).parse(req.body);
   const u = await User.create({
-    name: "Shopper",
+    name: v.name ?? emailHandle(v.email),
     email: v.email,
     hash: await argon2.hash(v.password, { type: argon2.argon2id }),
   });
