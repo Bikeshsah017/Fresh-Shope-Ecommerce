@@ -2,6 +2,32 @@ import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+test("storefront keeps its light palette and photos on a dark device", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await expect(root).toHaveCSS("color-scheme", /only light|light only/);
+  await expect(root).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator("header")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator(".hero")).toHaveCSS("background-color", "rgb(255, 241, 196)");
+  await expect(page.locator(".hero h1")).toHaveCSS("color", "rgb(16, 63, 43)");
+  await expect(page.locator(".departments span").first()).toHaveCSS("background-color", "rgb(252, 231, 220)");
+  await expect(page.locator(".departments span").first()).toHaveCSS("isolation", "isolate");
+  await expect(page.locator("header .brand-symbol img")).toHaveCSS("mix-blend-mode", "normal");
+  await expect(page.locator("meta[name=darkreader-lock]")).toHaveCount(1);
+  if (process.env.STORE_PREVIEW) {
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.screenshot({ path: process.env.STORE_PREVIEW });
+  }
+  const toggle = page.getByRole("button", { name: "Switch color theme" });
+  await toggle.click();
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".hero")).toHaveCSS("background-color", "rgb(255, 241, 196)");
+  await toggle.click();
+  await expect(root).toHaveAttribute("data-theme", "light");
+});
+
 test("catalog photos load for every pack and sign-in can reveal and hide the password", async ({
   page,
 }) => {
@@ -51,7 +77,11 @@ test("homepage stays usable when no banners or featured flags exist", async ({ p
 });
 
 test("admin can open the fleet map and sales breakdown", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await login(page, "admin");
+  await expect(page.locator("html")).toHaveCSS("color-scheme", /only light|light only/);
+  await expect(page.locator("html")).toHaveCSS("background-color", "rgb(245, 248, 246)");
+  await expect(page.locator("meta[name=darkreader-lock]")).toHaveCount(1);
   await expect(page.getByText("Total orders", { exact: true })).toBeVisible();
   if (process.env.ADMIN_PREVIEW)
     await page.screenshot({ path: process.env.ADMIN_PREVIEW });

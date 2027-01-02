@@ -10,7 +10,8 @@
   --line: #dfe5db;
   --green: #225b39;
   --soft: #edf3e7;
-  color-scheme: light;
+  /* Use our own theme switch instead of browser-generated color inversion. */
+  color-scheme: only light;
 }
 * {
   box-sizing: border-box;
